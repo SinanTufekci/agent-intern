@@ -11,6 +11,7 @@ Import server, not this module: server resolves every name in __all__ as
 """
 
 import asyncio
+import functools
 import os
 import time
 from typing import Optional, Union
@@ -42,7 +43,7 @@ async def antigravity_ask(
     prompt: str,
     workspace: Optional[str] = None,
     model: Optional[str] = None,
-    timeout_s: int = 180,
+    timeout_s: int = 600,
     watch: bool = False,
     plan: Optional[bool] = None,
     schema: Optional[Union[dict, str]] = None,
@@ -58,14 +59,18 @@ async def antigravity_ask(
         prompt: Question or instruction for Antigravity.
         workspace: Working directory for the conversation. Defaults to cwd.
                    Choose an existing project dir for context-aware responses.
-        model: Optional model slug (agy's --model), e.g. "gemini-4-argon-high" or
+        model: Optional model slug (agy's --model), e.g. "gemini-4-neon-high" or
                "gemini-3.8-flash-low", or one without its effort suffix
-               ("gemini-4-argon"). Omit for agy's settings.json default (Gemini 4
-               Argon (Medium) as of agy 1.5.1). Checked against `agy models`: an
-               unknown slug is rejected up front, since agy renames and drops models
-               between releases. Quota is per model family; a quota failure names a
-               family that still has some.
-        timeout_s: Max seconds to wait for agy to complete. Default 180.
+               ("gemini-4-neon"). Omit for agy's settings.json default (Gemini 4
+               Neon (High) on a fresh install as of agy 1.5.20). Checked against
+               `agy models`: an unknown slug is rejected up front, since agy renames
+               and drops models between releases. Quota is per model family; a quota
+               failure names a family that still has some. A higher effort (xhigh)
+               thinks longer at every step, so it is slower on multi-step work.
+        timeout_s: Max seconds to wait for agy to complete. Default 600: a
+                   multi-step turn, web research above all, often runs past 3
+                   minutes. If it still times out, the error says how to get the
+                   answer from the work done so far with antigravity_continue.
         watch: If true, open a live "watch" view in your browser that streams
                agy's steps (narration + the real commands it runs) as it works.
                agy still runs headless; the same final text is returned. Best-
@@ -118,7 +123,7 @@ async def antigravity_continue(
     prompt: str,
     workspace: Optional[str] = None,
     model: Optional[str] = None,
-    timeout_s: int = 180,
+    timeout_s: int = 600,
     watch: bool = False,
     plan: Optional[bool] = None,
     schema: Optional[Union[dict, str]] = None,
@@ -135,12 +140,12 @@ async def antigravity_continue(
         prompt: Follow-up message.
         workspace: Working directory used by the prior conversation. Defaults to cwd.
         model: Optional model slug for this turn (agy's --model), e.g.
-               "gemini-4-argon-high". agy's model is per-invocation, not baked into
+               "gemini-4-neon-high". agy's model is per-invocation, not baked into
                the conversation, so a follow-up can run on a different model than
                the original ask — omit to use agy's settings.json default.
                Validated against `agy models`; an unknown slug is rejected (agy
                would silently ignore it).
-        timeout_s: Max seconds to wait for agy to complete. Default 180.
+        timeout_s: Max seconds to wait for agy to complete. Default 600.
         watch: If true, open a live "watch" view in your browser that streams
                agy's steps as it works (same return value, best-effort). Default false.
         plan: If true, run this turn in agy's PLAN mode (1.1.12+) — it investigates
@@ -220,7 +225,10 @@ async def antigravity_image(
     agy_error: Optional[Exception] = None
     try:
         agy_text = await server._run_with_progress(
-            server._run_agy, (wrapped, ws, False, timeout_s), ctx, timeout_s
+            functools.partial(server._run_agy, resume_hint=False),
+            (wrapped, ws, False, timeout_s),
+            ctx,
+            timeout_s,
         )
     except RuntimeError as e:
         # The transcript read may fail even though agy wrote the image. Don't

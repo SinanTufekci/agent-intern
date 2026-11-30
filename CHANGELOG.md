@@ -10,6 +10,39 @@ human-facing summary.
 
 ## [Unreleased]
 
+### Changed
+
+- **Antigravity's `timeout_s` defaults to 600 s on `antigravity_ask` and `antigravity_continue`**
+  (was 180 s) ([#14](https://github.com/SinanTufekci/agent-intern/issues/14)). A multi-step turn,
+  web research above all, often runs past 3 minutes; one reporter's calls averaged 211 s. Other
+  backends and the swarm keep their defaults.
+- **`agent_stats` shows p50 and p90 time per backend** next to the average, in the table and on the
+  `watch=true` page: a few very long calls pull the average up, and p90 is a better base for a
+  `timeout_s`.
+- **Docs: the Antigravity model catalog as of agy 1.5.20.** agy's own default is now Gemini 4 Neon
+  (High); `agy models` adds the `gemini-4-neon` and `gemini-4-carbon` families and renames the
+  orchestrators (`gemini-pro-orchestrator` is "Orchestrator (Carbon)", `-neon` and `-argon` are
+  new, `-g1-pro` is gone). The FAQ has a new entry on timeouts, effort and keeping research calls
+  bounded. Verified live against agy 1.5.20.
+
+### Fixed
+
+- **An Antigravity timeout says what came back and how to recover the work**
+  ([#14](https://github.com/SinanTufekci/agent-intern/issues/14)). When agy's deadline cuts a turn
+  that is still searching or running tools, agy returns no text at all, yet the error claimed "only
+  part of an answer". It now says nothing came back, and that the work is not lost: the
+  conversation is saved for the workspace, and `antigravity_continue` with a prompt such as "Stop
+  using tools and answer from what you have gathered so far" gets an answer out of it (checked
+  live). Swarm workers and image calls, which have nothing to continue, get no such advice.
+- **`agent_stats` counts agy's own deadline as `timeout`** (it was filed under the generic
+  `error`), and keeps the token counts of calls that timed out or ran with `watch=true`. One worker's
+  timeout no longer files a whole swarm under `timeout`; a swarm takes the category only when no
+  worker succeeded.
+- **A continue whose conversation agy has deleted says so.** agy 1.5.20 exits with `conversation
+  "<id>" not found` when a continue points at a conversation removed since (for example by `agy
+  conversations clean`), where older agy silently started a new one. The error now says what
+  happened and to start over with `antigravity_ask`; nothing runs and no quota is spent.
+
 ## [0.40.1] - 2026-11-25
 
 ### Fixed

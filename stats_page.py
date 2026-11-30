@@ -178,7 +178,7 @@ function renderBackends(bk){const box=$("backends");box.textContent="";
  const rows=Object.entries(bk).filter(([n])=>n!=="swarm").sort((a,b)=>b[1].calls-a[1].calls);
  if(!rows.length){box.appendChild(el("div","empty","No backend calls in this range."));return;}
  const t=el("table"),h=el("tr");
- [["Backend",""],["Calls","n"],["Success",""],["Avg time","n"],["Tokens in / out","n hide-sm"],["Last failure","hide-sm"]].forEach(([x,c])=>h.appendChild(el("th",c||null,x)));
+ [["Backend",""],["Calls","n"],["Success",""],["Avg time","n"],["p50 / p90","n hide-sm"],["Tokens in / out","n hide-sm"],["Last failure","hide-sm"]].forEach(([x,c])=>h.appendChild(el("th",c||null,x)));
  t.appendChild(h);
  rows.forEach(([n,b])=>{const tr=el("tr");
   const c0=el("td"),nm=el("div","bname");nm.appendChild(logo(n));nm.appendChild(el("span",null,prettyName(n)));c0.appendChild(nm);tr.appendChild(c0);
@@ -188,6 +188,7 @@ function renderBackends(bk){const box=$("backends");box.textContent="";
   r.title=b.ok+" OK · "+failed+" failed"+(refused?" · "+refused+" refused":"");
   r.appendChild(m);r.appendChild(el("span","pc",(100-b.error_rate)+"%"));c2.appendChild(r);tr.appendChild(c2);
   tr.appendChild(el("td","n",fmtS(b.avg_s)));
+  tr.appendChild(el("td","n hide-sm",fmtS(b.p50_s||0)+" / "+fmtS(b.p90_s||0)));
   const tk=b.tokens||{};tr.appendChild(el("td","n hide-sm"+(tk.i||tk.o?"":" mut"),tk.i||tk.o?compact(tk.i||0)+" / "+compact(tk.o||0):"not reported"));
   const c5=el("td","hide-sm");
   if(b.last_err){c5.appendChild(el("span","pill",CAT[b.last_err.cat]||b.last_err.cat));c5.appendChild(el("span","mut small","  "+when(b.last_err.ts)));}

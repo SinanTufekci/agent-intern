@@ -1413,10 +1413,20 @@ def test_validate_model_skips_when_list_unavailable(monkeypatch):
 # claude-opus-5-5 in, and no changelog entry from 1.2.11 on mentions any of it.
 #
 # A fourth, on 1.4.12: the gemini-4-argon family, which agy's own default moved onto.
+#
+# A fifth, by 1.5.20: the gemini-4-neon and gemini-4-carbon families, agy's own default
+# moved onto Neon (High), and the 1.5.8 orchestrator slug gemini-pro-orchestrator-g1-pro
+# became gemini-pro-orchestrator-argon, beside -neon and a bare one ("Orchestrator
+# (Carbon)"). The changelog names Neon and Carbon only for API-key, ADC and gateway
+# sign-ins; an AI Pro login lists them all.
 DOCUMENTED_AGY_MODELS = [
-    "gemini-4-argon-high",  # agy's own default family as of 1.4.12 (Medium, in a clean HOME)
+    "gemini-4-neon-high",  # agy's own default as of 1.5.20, in a clean HOME
+    "gemini-4-carbon-high",  # listed by 1.5.20 (low|medium|high)
+    "gemini-4-argon-high",  # agy's own default family from 1.4.12 to 1.5.8
     "gemini-4-hydrogen-high",  # added by 1.5.8 (low|medium|high|xhigh); answers on an AI Pro login
-    "gemini-pro-orchestrator-g1-pro",  # added by 1.5.8, "Orchestrator (Argon)"; not called
+    "gemini-pro-orchestrator",  # "Orchestrator (Carbon)" by 1.5.20; not called
+    "gemini-pro-orchestrator-neon",  # "Orchestrator (Neon)" by 1.5.20; not called
+    "gemini-pro-orchestrator-argon",  # "Orchestrator (Argon)", 1.5.8's ...-g1-pro; not called
     "gemini-3.8-flash-high",  # the default from 1.1.25 to 1.3.5 (added the 3.8 family)
     "claude-sonnet-5-5-high",
     "claude-opus-5-5-high",
@@ -1986,6 +1996,32 @@ def test_run_agy_json_continue_falls_back_to_last_conversations(fake_agy_json, l
     assert args[args.index("--conversation") + 1] == "from-file"
 
 
+# agy 1.5.20, live: an unknown --conversation id exits 1 before any model call (zero
+# tokens), with this on stderr and a status-ERROR json object on stdout. Older agy
+# started a new conversation instead.
+_LOST_CONV_STDERR = 'error: conversation "gone-conv" not found\n'
+
+
+def test_run_agy_continue_on_a_deleted_conversation_says_so(fake_agy_json, last_conv_file):
+    last_conv_file.write_text(json.dumps({"C:\\ws": "gone-conv"}), encoding="utf-8")
+    fake_agy_json["returncode"] = 1
+    fake_agy_json["stderr"] = _LOST_CONV_STDERR
+    fake_agy_json["stdout"] = _json_result(response="", conv="gone-conv", status="ERROR")
+    with pytest.raises(RuntimeError) as exc:
+        server._run_agy("more", "C:\\ws", continue_conv=True, timeout_s=10)
+    msg = str(exc.value)
+    assert "gone-conv" in msg and "agy conversations clean" in msg
+    assert "antigravity_ask" in msg and "agy exited" not in msg
+
+
+def test_lost_conversation_error_needs_the_pinned_id_itself():
+    # Another id in the message, or a run with no pin, is not this case: the raw exit stays.
+    assert server._lost_conversation_error(_LOST_CONV_STDERR, "other-conv") is None
+    assert server._lost_conversation_error(_LOST_CONV_STDERR, None) is None
+    assert server._lost_conversation_error("", "gone-conv") is None
+    assert server._lost_conversation_error(_LOST_CONV_STDERR, "gone-conv") is not None
+
+
 def test_recorded_conv_id_round_trips_the_same_path():
     server._record_conv_id("C:\\Proj", "c9")
     assert server._recorded_conv_id("C:\\Proj") == "c9"
@@ -2147,6 +2183,93 @@ def test_run_agy_print_timeout_on_the_plain_text_path(fake_agy, last_conv_file):
     with pytest.raises(RuntimeError, match="10s timeout") as exc:
         server._run_agy("hi", "C:\\ws", continue_conv=False, timeout_s=10)
     assert "half an answ" in str(exc.value)
+
+
+# Issue #14: a research turn is mostly tool calls, so agy 1.5.20 cut at --print-timeout
+# returned exit 3, finished_reason print_timeout and response "" (verified live). The
+# old message said "returned only part of an answer" while nothing came back.
+
+
+def _cut_before_any_answer(fake_agy_json, conv="c-research"):
+    fake_agy_json["returncode"] = 3
+    fake_agy_json["stderr"] = _PRINT_TIMEOUT_STDERR_EXIT3
+    fake_agy_json["stdout"] = _json_result(
+        response="",
+        conv=conv,
+        status="ERROR",
+        finished_reason="print_timeout",
+        usage={"input_tokens": 18416, "output_tokens": 1438, "cache_read_tokens": 15399},
+    )
+
+
+def test_run_agy_timeout_before_any_answer_says_nothing_came_back(fake_agy_json, last_conv_file):
+    last_conv_file.write_text(json.dumps({}), encoding="utf-8")
+    _cut_before_any_answer(fake_agy_json)
+    with pytest.raises(RuntimeError, match="5s timeout") as exc:
+        server._run_agy("survey the web", "C:\\ws", continue_conv=False, timeout_s=5)
+    msg = str(exc.value)
+    assert "before it had written any of its answer" in msg
+    assert "only part of an answer" not in msg and "--- partial answer" not in msg
+    # The work is in the saved conversation, and a continue gets the answer out of it.
+    assert "antigravity_continue" in msg and "Raise timeout_s" in msg
+    assert server._recorded_conv_id("C:\\ws") == "c-research"
+
+
+def test_run_agy_timeout_with_part_of_an_answer_also_offers_the_continue(
+    fake_agy_json, last_conv_file
+):
+    last_conv_file.write_text(json.dumps({}), encoding="utf-8")
+    fake_agy_json["returncode"] = 3
+    fake_agy_json["stderr"] = _PRINT_TIMEOUT_STDERR_EXIT3
+    fake_agy_json["stdout"] = _json_result(
+        response="The hurdle of", conv="c3", status="ERROR", finished_reason="print_timeout"
+    )
+    with pytest.raises(RuntimeError) as exc:
+        server._run_agy("hi", "C:\\ws", continue_conv=False, timeout_s=5)
+    msg = str(exc.value)
+    assert "only part of an answer" in msg and "antigravity_continue" in msg
+    assert msg.endswith("The hurdle of")  # the partial still rides along, last
+
+
+@pytest.mark.parametrize("kwargs", [{"pin": False}, {"resume_hint": False}])
+def test_run_agy_timeout_offers_no_continue_when_there_is_none_to_offer(
+    fake_agy_json, last_conv_file, kwargs
+):
+    # pin=False: a swarm worker's conversation is not this workspace's thread.
+    # resume_hint=False: antigravity_image, where a continue would answer in text.
+    last_conv_file.write_text(json.dumps({}), encoding="utf-8")
+    _cut_before_any_answer(fake_agy_json)
+    with pytest.raises(RuntimeError) as exc:
+        server._run_agy("hi", "C:\\ws", continue_conv=False, timeout_s=5, **kwargs)
+    msg = str(exc.value)
+    assert "antigravity_continue" not in msg
+    assert "Raise timeout_s, or split the task" in msg
+
+
+def test_run_agy_timeout_is_counted_as_a_timeout_with_its_tokens(fake_agy_json, last_conv_file):
+    import stats
+
+    last_conv_file.write_text(json.dumps({}), encoding="utf-8")
+    _cut_before_any_answer(fake_agy_json)
+    note = stats.CallNote()
+    token = stats.CURRENT_NOTE.set(note)
+    try:
+        with pytest.raises(RuntimeError):
+            server._run_agy("hi", "C:\\ws", continue_conv=False, timeout_s=5)
+    finally:
+        stats.CURRENT_NOTE.reset(token)
+    assert "timeout" in note.flags
+    assert note.tokens == {"i": 18416, "o": 1438, "c": 15399}
+    assert stats.classify(note, exc=RuntimeError("x"))[:2] == (False, "timeout")
+
+
+def test_print_timeout_error_wording():
+    empty = str(server._print_timeout_error(7))
+    assert empty.startswith("agy hit its 7s timeout while it was still working")
+    assert "antigravity_continue" not in empty  # resumable defaults to False
+    part = str(server._print_timeout_error(7, "  half  ", resumable=True))
+    assert part.startswith("agy hit its 7s timeout before finishing")
+    assert "--- partial answer, cut off mid-turn (4 chars) ---\nhalf" in part
 
 
 # agy 1.4.11 added `finished_reason` to the json result; verified on 1.4.12 that an
@@ -2512,8 +2635,49 @@ def test_watched_print_timeout_exit_3_is_the_timeout_error(
         server._run_agy_watched("hi", "C:\\ws", continue_conv=False, timeout_s=5)
     assert "cut mid-sent" in str(exc.value)
     assert "agy exited" not in str(exc.value)
+    assert "antigravity_continue" in str(exc.value)  # the stream named the conversation
     assert server._watch_snapshot()["status"] == "error"
     assert server._recorded_conv_id("C:\\ws") == "wc3"
+
+
+def test_watched_timeout_before_any_answer_is_a_counted_timeout(
+    fake_watched_agy, brain_dir, last_conv_file
+):
+    import stats
+
+    last_conv_file.write_text(json.dumps({}), encoding="utf-8")
+    fake_watched_agy["returncode"] = 3
+    fake_watched_agy["stdout"] = _stream_lines(
+        response="", conv="wc-r", status="ERROR", finished_reason="print_timeout"
+    )
+    fake_watched_agy["stderr"] = _PRINT_TIMEOUT_STDERR_EXIT3
+    note = stats.CallNote()
+    token = stats.CURRENT_NOTE.set(note)
+    try:
+        with pytest.raises(RuntimeError) as exc:
+            server._run_agy_watched("hi", "C:\\ws", continue_conv=False, timeout_s=5)
+    finally:
+        stats.CURRENT_NOTE.reset(token)
+    assert "before it had written any of its answer" in str(exc.value)
+    assert "timeout" in note.flags
+
+
+def test_watched_answer_records_its_tokens(fake_watched_agy, brain_dir, last_conv_file):
+    import stats
+
+    last_conv_file.write_text(json.dumps({}), encoding="utf-8")
+    fake_watched_agy["stdout"] = _stream_lines(
+        response="all of it",
+        conv="wc-ok",
+        usage={"input_tokens": 30, "output_tokens": 4, "cache_read_tokens": 9},
+    )
+    note = stats.CallNote()
+    token = stats.CURRENT_NOTE.set(note)
+    try:
+        assert server._run_agy_watched("hi", "C:\\ws", False, 5) == "all of it"
+    finally:
+        stats.CURRENT_NOTE.reset(token)
+    assert note.tokens == {"i": 30, "o": 4, "c": 9}
 
 
 def test_watched_exit_3_finished_reason_alone_is_the_timeout_error(
@@ -2539,6 +2703,19 @@ def test_watched_exit_3_without_a_timeout_mark_stays_the_generic_error(
         server._run_agy_watched("hi", "C:\\ws", continue_conv=False, timeout_s=5)
     assert "exited 3" in str(exc.value)
     assert "timeout" not in str(exc.value)
+    assert server._watch_snapshot()["status"] == "error"
+
+
+def test_watched_continue_on_a_deleted_conversation_says_so(
+    fake_watched_agy, brain_dir, last_conv_file
+):
+    last_conv_file.write_text(json.dumps({"C:\\ws": "gone-conv"}), encoding="utf-8")
+    fake_watched_agy["returncode"] = 1
+    fake_watched_agy["stderr"] = _LOST_CONV_STDERR
+    fake_watched_agy["stdout"] = _stream_lines(response="", conv="gone-conv", status="ERROR")
+    with pytest.raises(RuntimeError) as exc:
+        server._run_agy_watched("more", "C:\\ws", continue_conv=True, timeout_s=5)
+    assert "agy conversations clean" in str(exc.value)
     assert server._watch_snapshot()["status"] == "error"
 
 
@@ -3891,7 +4068,9 @@ def test_resolve_output_path_skips_an_existing_file(tmp_path):
 def test_antigravity_image_happy_path(tmp_path, scratch_dir, monkeypatch):
     target = str(tmp_path / "art.png")
 
-    def fake_run(prompt, ws, continue_conv, timeout_s):
+    def fake_run(prompt, ws, continue_conv, timeout_s, **kw):
+        # A continue would answer in text, not draw: no "answer from what you gathered".
+        assert kw == {"resume_hint": False}
         (tmp_path / "art.png").write_bytes(_JPEG)  # agy saves JPEG under .png
         return target
 
@@ -3907,7 +4086,7 @@ def test_antigravity_image_happy_path(tmp_path, scratch_dir, monkeypatch):
 def test_antigravity_image_recovers_when_run_agy_raises(tmp_path, scratch_dir, monkeypatch):
     target = str(tmp_path / "art.png")
 
-    def boom(prompt, ws, continue_conv, timeout_s):
+    def boom(prompt, ws, continue_conv, timeout_s, **kw):
         (tmp_path / "art.png").write_bytes(_JPEG)  # agy saved the image, then failed
         raise RuntimeError("transcript read failed")
 
@@ -3921,7 +4100,7 @@ def test_antigravity_image_recovers_when_run_agy_raises(tmp_path, scratch_dir, m
 def test_antigravity_image_raises_when_nothing_produced(tmp_path, scratch_dir, monkeypatch):
     target = str(tmp_path / "art.png")
 
-    def boom(prompt, ws, continue_conv, timeout_s):
+    def boom(prompt, ws, continue_conv, timeout_s, **kw):
         raise RuntimeError("agy exited 1")
 
     monkeypatch.setattr(server, "_run_agy", boom)
@@ -3932,7 +4111,7 @@ def test_antigravity_image_raises_when_nothing_produced(tmp_path, scratch_dir, m
 def test_antigravity_image_error_mentions_agy_failure(tmp_path, scratch_dir, monkeypatch):
     target = str(tmp_path / "art.png")
 
-    def boom(prompt, ws, continue_conv, timeout_s):
+    def boom(prompt, ws, continue_conv, timeout_s, **kw):
         raise RuntimeError("agy exited 1")
 
     monkeypatch.setattr(server, "_run_agy", boom)

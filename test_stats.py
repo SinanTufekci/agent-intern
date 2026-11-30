@@ -119,6 +119,24 @@ def test_swarm_outcome_comes_from_the_worker_counts():
     assert stats.classify(_note(workers=3, workers_ok=0), "")[:2] == (False, "error")
 
 
+def test_one_workers_timeout_does_not_sink_the_whole_swarm():
+    # Workers run in a copy of the call's context (swarm._submit_in_context), so a
+    # worker's timeout flag lands on the swarm's note: the counts must still decide.
+    assert stats.classify(_note(flags={"timeout"}, workers=9, workers_ok=8), "")[:2] == (
+        True,
+        "partial",
+    )
+    assert stats.classify(_note(flags={"timeout"}, workers=2, workers_ok=0), "")[:2] == (
+        False,
+        "timeout",
+    )
+    # A cancellation ends the whole call, swarm or not.
+    assert stats.classify(_note(flags={"cancelled"}, workers=3, workers_ok=3), "")[:2] == (
+        False,
+        "cancelled",
+    )
+
+
 # ---------------------------------------------------------------------- the record itself
 def test_a_record_holds_numbers_and_categories_only():
     n = _note(spawns=1, last_rc=0)
@@ -335,6 +353,26 @@ def test_summary_counts_rates_and_last_error():
     assert s["backends"]["opencode"]["error_rate"] == 0
     assert sum(d["calls"] for d in s["days"].values()) == 4
     assert s["swarms"][0]["run"] == "20261118-120000-abc123"
+
+
+def test_summary_has_p50_and_p90_per_backend():
+    # Issue #14: an average hides a long tail. Nine quick calls and one slow one.
+    now = 1_800_000_000
+    recs = [_rec(now + i, "antigravity", True, 10_000 * (i + 1)) for i in range(9)]
+    recs.append(_rec(now + 9, "antigravity", False, 600_000))
+    b = stats.summarize(recs)["backends"]["antigravity"]
+    assert (b["p50_s"], b["p90_s"], b["avg_s"]) == (50.0, 90.0, 105.0)
+    single = stats.summarize([_rec(now, "codex", True, 1234)])["backends"]["codex"]
+    assert single["p50_s"] == single["p90_s"] == 1.2
+    assert stats._percentile_s([], 0.9) == 0.0
+
+
+def test_the_table_shows_the_percentiles():
+    now = 1_800_000_000
+    s = stats.summarize([_rec(now, "codex", True, 2000), _rec(now, "codex", True, 8000)])
+    out = stats.render_table(s, 7)
+    assert "| avg s | p50 s | p90 s |" in out
+    assert "| codex | 2 | 2 | 0 | 5.0 | 2.0 | 8.0 |" in out
 
 
 def test_the_table_says_what_it_shows_and_what_it_does_not():

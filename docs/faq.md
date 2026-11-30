@@ -104,9 +104,10 @@ known-good `agy` version.
 <summary><b>Which model does Antigravity use — can I pick it?</b></summary>
 
 Yes. Pass `model` to `antigravity_ask`/`antigravity_continue` (or per task in `agent_swarm`) — it maps
-to agy's `--model`, taking any slug from `agy models` (e.g. `"gemini-4-argon-high"`,
+to agy's `--model`, taking any slug from `agy models` (e.g. `"gemini-4-neon-high"`,
 `"gemini-3.8-flash-low"`). Omit it to use the `"model"` field in agy's `settings.json`; with none
-set, agy 1.5.1 picks **Gemini 4 Argon (Medium)** (checked live in a clean home directory).
+set, agy 1.5.20 picks **Gemini 4 Neon (High)** (checked live in a clean home directory; 1.4.12 to
+1.5.1 picked Gemini 4 Argon (Medium)).
 
 **agy 1.1.5 renamed every model**, replacing the old human labels (`"Gemini 3.1 Pro (High)"`) with
 stable slugs (`gemini-3.1-pro-high`) — the old form is no longer accepted, so pass slugs. **The
@@ -121,14 +122,22 @@ Opus 5.5 and Sonnet 5.5 arrived. **By 1.4.12 the `gemini-4-argon` family had arr
 default moved onto it.** **By 1.5.8 a `gemini-4-hydrogen` family (`low|medium|high|xhigh`) and
 `gemini-pro-orchestrator-g1-pro` ("Orchestrator (Argon)") had arrived.** Hydrogen answered through the
 bridge on an AI Pro login (`--model gemini-4-hydrogen` and `gemini-4-hydrogen-high`, and a two-worker
-swarm); the orchestrator slug is listed but was not called. The full list, read from `agy models` on 1.5.8:
+swarm); the orchestrator slug is listed but was not called. **By 1.5.20 the `gemini-4-neon`
+(`low|medium|high|xhigh`) and `gemini-4-carbon` (`low|medium|high`) families had arrived, agy's own
+default moved onto Gemini 4 Neon (High), and `gemini-pro-orchestrator-g1-pro` was renamed
+`gemini-pro-orchestrator-argon`**, beside a new `gemini-pro-orchestrator-neon` and a bare
+`gemini-pro-orchestrator` ("Orchestrator (Carbon)"). A name copied from older docs, such as the
+`-g1-pro` slug, is now rejected up front. The orchestrator slugs were not called. The full list, read
+from `agy models` on 1.5.20: `gemini-4-neon-low|medium|high|xhigh`, `gemini-4-carbon-low|medium|high`,
 `gemini-4-argon-low|medium|high`, `gemini-4-hydrogen-low|medium|high|xhigh`,
-`gemini-pro-orchestrator-g1-pro`, `gemini-3.8-flash-low|medium|high`,
-`claude-opus-5-5-low|medium|high`, `claude-sonnet-5-5-low|medium|high`, `gpt-oss-120b-medium`.
+`gemini-pro-orchestrator`, `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator-argon`,
+`gemini-3.8-flash-low|medium|high`, `claude-opus-5-5-low|medium|high`,
+`claude-sonnet-5-5-low|medium|high`, `gpt-oss-120b-medium`.
 Note the slug bakes in the reasoning effort, which is why each family appears once per level.
 
-Quota is counted per family: Gemini 4 Argon, the other Gemini models, and the Claude and GPT models
-each have their own, and `antigravity_status` shows all three. When a call fails on quota, the error
+Quota is counted per family, and `antigravity_status` shows each one agy's `/usage` lists. On agy
+1.5.20 with an AI Pro login that is two, Gemini Models and Claude and GPT models; 1.4.12 also listed
+Gemini 4 Argon on its own. When a call fails on quota, the error
 lists every family's quota and names a model from one that still has some, so retrying with that
 `model` usually works. agy self-updates in
 the background, so treat any list written down here — this one included — as a snapshot; `agy models`
@@ -142,6 +151,36 @@ default with no error), so the bridge validates your slug against `agy models` a
 front. (That validation is also what agy 1.1.11 broke, by making `agy models` print
 `<slug>\t<human label>` instead of a bare slug — see [Status & caveats](status.md#status--caveats). Fixed as
 of bridge 0.24.0; on 0.23.x with agy 1.1.11+, pass no `model` at all.)
+</details>
+
+<details>
+<summary><b>An Antigravity call timed out. Is the work lost, and how long should I allow?</b></summary>
+
+**The work is not lost.** When `timeout_s` runs out, agy stops the turn and the bridge reports it as
+an error rather than passing a cut answer off as a whole one. A turn that does several steps, and web
+research above all, is mostly tool calls (searches, page fetches, commands), so agy is often stopped
+before it has written *any* of its answer, and nothing comes back with the error (seen on agy 1.5.20:
+a research turn cut at 45 s returned an empty answer after three searches and a fetch). The
+conversation is saved for that workspace, though, and everything the tools returned is in it. Call
+`antigravity_continue` with the same workspace and a prompt such as *"Stop using tools and answer from
+what you have gathered so far"*: in the same check it answered in 40 s from those search and fetch
+results, without another tool call. The error message says the same. (An image call or a swarm
+worker has no such follow-up: raise `timeout_s` or split the task.)
+
+**How long to allow.** `antigravity_ask` and `antigravity_continue` default to **600 s** since
+0.41.0 (180 s before). A short question answers in well under a minute, but a turn that searches,
+opens pages or runs commands repeats a think-then-act step many times, and each step re-reads the
+growing context. Three things make it longer:
+
+- **Effort.** The level is part of the model name (`gemini-4-neon-high`, `-xhigh`). A higher level
+  thinks longer at *every* step, so on multi-step work the gap adds up; use `xhigh` where the
+  reasoning needs it, not for fetching.
+- **Open-ended research.** agy has no step or page limit flag (none in `agy --help` on 1.5.20), so
+  put the bound in the prompt: *"open at most 6 pages"*, *"use at most 3 searches"*.
+- **Big asks.** Split them, or run the parts in parallel with `agent_swarm`.
+
+`agent_stats` shows each backend's average, p50 and p90 call time from your own calls; a p90 close
+to your `timeout_s` means calls are being cut.
 </details>
 
 <details>

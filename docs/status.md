@@ -6,6 +6,52 @@ Version-by-version compatibility notes: what changed upstream, what the bridge d
 
 ## Status & caveats
 
+- 🐛 **Long Antigravity calls: timeouts that returned nothing, a default below the average call —
+  fixed in 0.41.0** ([#14](https://github.com/SinanTufekci/agent-intern/issues/14)). The reporter's
+  `agent_stats` showed antigravity calls averaging 211 s against a 180 s default `timeout_s`, and a
+  web-research call that timed out with *"returned only part of an answer"* but no text. Reproduced on
+  agy 1.5.20 with a 45 s `--print-timeout`: the turn was still in tool calls (fetching PyPI and
+  release-note pages), agy exited 3 with `finished_reason: print_timeout` and an **empty** `response`,
+  so there was no partial text to return. The tool results were not lost: a continue of the same
+  conversation (`"Stop using tools and answer from what you have gathered so far"`) wrote a full
+  sourced answer from them. **Changed:** the timeout error says whether part of an answer came back
+  and, where the conversation is saved for the workspace, how to get the answer out with
+  `antigravity_continue` (not for swarm workers, which are one-shot, nor for images); `timeout_s`
+  defaults to 600 on `antigravity_ask` and `antigravity_continue`; `agent_stats` counts agy's own
+  deadline as `timeout` rather than the generic `error`, keeps the token counts of timed-out and watched
+  calls, and shows p50 and p90 time per backend; one worker's timeout no longer files a whole swarm
+  under `timeout` (a pre-existing bug). docs/faq.md has a new entry on timeouts, effort and research
+  bounds. **Not added:** a step or page limit (agy has no flag for one; `agy --help` on 1.5.20) and a
+  turn count (agy's result reported `num_turns: 1` for that whole multi-step turn, so it does not
+  measure what was asked). **Checked live** (Windows, agy 1.5.20, its default Gemini 4 Neon (High)): through
+  `_run_agy`, ask and continue; a research turn cut at 40 s raised the new *"nothing came back… The
+  work is not lost"* error, and the continue it names answered in 34 s; a two-worker antigravity swarm
+  came back 2/2. At the protocol level the stdio server listed its tools with `timeout_s` defaulting
+  to 600 on ask and continue, and `agent_stats` rendered the p50/p90 columns. **Not checked live:** a
+  watched timeout, an image timeout, the reporter's macOS setup and `xhigh` effort.
+- ✅ **Re-verified on agy 1.5.20 (twelve releases from 1.5.8). One behaviour change; the catalog
+  moved again.** Windows, 2026-11-30, with the checks above. **Behaviour:** 1.5.20 makes an unknown
+  `--conversation` id exit 1 with `conversation "<id>" not found` before any model call (zero
+  tokens), where older agy silently started a new conversation. A continue pins the workspace's last
+  conversation, so after `agy conversations clean` (new in 1.5.19) or a manual delete it now fails;
+  the bridge turns that exit into an error that says what happened and to start over with
+  `antigravity_ask` (both the print and the watched runner, checked live). **Catalog:** in a clean
+  home directory `/model` picks **Gemini 4 Neon (High)** (Argon (Medium) from 1.4.12);
+  `agy models` adds `gemini-4-neon-low|medium|high|xhigh` and `gemini-4-carbon-low|medium|high`;
+  `gemini-pro-orchestrator` is now "Orchestrator (Carbon)", `-neon` and `-argon` are new and
+  `-g1-pro` is gone. The orchestrator slugs were not called. Changelog entries that touch the
+  bridge's path, read and not re-tested one by one: since **1.5.10** a turn waits out rate limits of
+  up to 4 minutes and up to 10 minutes of silent high-effort thinking instead of failing (a caller
+  sees a longer call); **1.5.13** reports `status: SUCCESS` for a run that succeeded after a retried
+  model request (the bridge reads the answer, not the status). Not re-checked: watch mode against a
+  real turn, an image, plan mode with a tool call, `schema`. **Host loads, same day, with the
+  working-tree server:** a fresh **Claude Code 2.1.332** session (`--mcp-config` +
+  `--strict-mcp-config`) listed 30 tools, read `timeout_s` default 600 off `antigravity_ask`'s schema,
+  quoted *"agy CLI … v1.5.20 - compat OK"* from `antigravity_status`, and its `antigravity_ask` on
+  `gemini-4-neon-high` answered; a fresh **agy 1.5.20** session on `gemini-4-neon-high` (throwaway
+  home directory holding only the server's `mcp_config.json`, per-tool `mcp(<server>/…)` rules passed
+  with `--settings`, `CLAUDE*` variables unset) listed 33 tools and gave the same three answers. The
+  real agy MCP config's hash did not change. `VERIFIED_AGY_VERSION` becomes `(1, 5, 20)`.
 - 🐛 **macOS antigravity swarm stayed serialized — fixed in 0.40.1**
   ([#13](https://github.com/SinanTufekci/agent-intern/issues/13)). The #2 fallback below worked, but
   on macOS the startup probe always failed: the throwaway `HOME` hid `~/Library/Keychains`, so agy

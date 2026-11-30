@@ -743,6 +743,23 @@ _AGY_LOCK = threading.Lock()
 # Newer agy releases may change paths/schemas (the SQLite migration is the known
 # risk), so we warn at startup if the installed agy is newer than this.
 #
+# 1.5.20 re-verification (live, Windows, 2026-11-30, issue #14): twelve releases from
+# 1.5.8, one behaviour change and the catalog again. Through _run_agy on agy's own
+# default (Gemini 4 Neon (High) here): ask, continue in the same conversation, a
+# two-worker swarm, and a web-research turn cut by a 40 s --print-timeout, which
+# came back exit 3 with an EMPTY `response` (the turn was still in tool calls), and
+# whose conversation a continue then answered from. 1.5.20 made an unknown
+# --conversation id exit 1 with `conversation "<id>" not found` before any model call,
+# where older agy started a new conversation (see _lost_conversation_error; both
+# runners checked live). In a clean HOME, `/model` shows agy's default moved onto
+# Gemini 4 Neon (High). `agy models` adds gemini-4-neon (low..xhigh) and
+# gemini-4-carbon (low..high) and renames the orchestrators: gemini-pro-orchestrator
+# is "Orchestrator (Carbon)", -neon and -argon are new, -g1-pro is gone. The
+# orchestrator slugs were NOT called. Since 1.5.10 a turn also waits out rate limits
+# of up to 4 minutes and silent high-effort thinking of up to 10 minutes, which a
+# caller sees only as a longer call. Not re-checked on 1.5.20: watch mode against a
+# real turn, an image, plan mode with a tool call, `schema`.
+#
 # 1.5.8 re-verification (live, Windows, 2026-11-13): five releases from 1.5.3, no
 # break. Ask and continue in the same conversation on gemini-3.8-flash-high, a
 # watched ask (the viewer state carried the model), `--model gemini-4-hydrogen`
@@ -846,7 +863,7 @@ _AGY_LOCK = threading.Lock()
 # transcript and status went green -- so an empty newest-conversation is a stale
 # artifact, not a regression. (Issue #8: the row now skips such conversations, and
 # ones still running or whose turn failed; see _transcript_status_row.)
-VERIFIED_AGY_VERSION = (1, 5, 8)
+VERIFIED_AGY_VERSION = (1, 5, 20)
 
 # First agy version whose print mode understands `--output-format json` (1.1.8).
 # Below this the flag is unknown to agy's parser, so the bridge must not pass it
@@ -2490,6 +2507,28 @@ def _with_quota_note(message: str, output: Optional[str], model: Optional[str] =
         return message
 
 
+def _lost_conversation_error(
+    stderr: Optional[str], pinned_conv: Optional[str]
+) -> Optional[RuntimeError]:
+    """The error for a continue whose pinned conversation agy no longer has, or None.
+
+    agy 1.5.20 made an unknown `--conversation` id exit 1 with `error: conversation
+    "<id>" not found` before it starts a session (checked live: no model call, zero
+    tokens); older agy silently started a new conversation instead. The id comes from
+    this workspace's last run, so the likely cause is a conversation deleted since,
+    by `agy conversations clean` (1.5.19+) or by hand. The raw exit says what failed
+    but not what to do; this says both.
+    """
+    if not pinned_conv or f'conversation "{pinned_conv}" not found' not in (stderr or ""):
+        return None
+    return RuntimeError(
+        f"agy no longer has the conversation this workspace's continue resumes "
+        f"({pinned_conv}); it was probably deleted, for example by `agy conversations "
+        "clean`. Nothing ran and no quota was spent. Start a new conversation with "
+        "antigravity_ask in this workspace; a continue then resumes that one."
+    )
+
+
 def _parse_json_result(stdout: str) -> Optional[dict]:
     """agy's `--output-format json` result object, or None if stdout isn't one.
 
@@ -2767,7 +2806,9 @@ def _print_timed_out(stderr: Optional[str]) -> bool:
     return _PRINT_TIMEOUT_MARK in (stderr or "")
 
 
-def _print_timeout_error(timeout_s: int, partial: str = "") -> RuntimeError:
+def _print_timeout_error(
+    timeout_s: int, partial: str = "", resumable: bool = False
+) -> RuntimeError:
     """The error for a turn agy cut off at --print-timeout.
 
     agy 1.2.0 changed what an expired --print-timeout does: instead of failing, it
@@ -2782,12 +2823,36 @@ def _print_timeout_error(timeout_s: int, partial: str = "") -> RuntimeError:
     works, but verified on 1.2.10 that the history agy keeps for the cut turn is not
     the text it printed — asked for its last words, it quoted a sentence from well
     before where stdout ended — so "pick up where it stopped" is not on offer.
+
+    What IS on offer when `resumable` (the conversation was recorded for this
+    workspace): a new turn that answers from what the cut turn gathered. A research
+    turn is mostly tool calls, so agy is often cut before writing ANY answer and
+    `response` is empty (verified on 1.5.20: a 45 s web-research turn came back
+    with response "" after three searches and a fetch). Continuing that conversation
+    with "no more tools, answer from what you gathered" returned a full summary of
+    those tool results in 40 s, so the work is in the history, not lost (issue #14).
     """
-    msg = (
-        f"agy hit its {timeout_s}s timeout before finishing, so it returned only part "
-        "of an answer. Raise timeout_s, or split the task into smaller ones."
-    )
     partial = (partial or "").strip()
+    if partial:
+        msg = (
+            f"agy hit its {timeout_s}s timeout before finishing, so it returned only part "
+            "of an answer."
+        )
+    else:
+        msg = (
+            f"agy hit its {timeout_s}s timeout while it was still working (searching, "
+            "reading or running tools), before it had written any of its answer, so "
+            "nothing came back."
+        )
+    if resumable:
+        msg += (
+            " The work is not lost: the conversation is saved for this workspace. Call "
+            'antigravity_continue with the same workspace and a prompt such as "Stop '
+            'using tools and answer from what you have gathered so far". Raise '
+            'timeout_s, or ask for less per call (e.g. "open at most 6 pages").'
+        )
+    else:
+        msg += " Raise timeout_s, or split the task into smaller ones."
     if partial:
         msg += f"\n\n--- partial answer, cut off mid-turn ({len(partial)} chars) ---\n{partial}"
     return RuntimeError(msg)
@@ -2892,6 +2957,7 @@ def _run_agy(
     plan: bool = False,
     schema: Optional[str] = None,
     pin: bool = True,
+    resume_hint: bool = True,
 ) -> str:
     """Run one agy print-mode call under _AGY_LOCK and return its answer.
 
@@ -2901,6 +2967,10 @@ def _run_agy(
     the same reason codex workers pass `pin=False`: a swarm is N independent
     one-shot tasks, and letting the last one to finish claim the workspace's
     continue slot would silently redirect the user's next continue.
+
+    `resume_hint=False` keeps the "answer from what you gathered" advice out of a
+    timeout error (see _print_timeout_error). antigravity_image passes it: its
+    conversation is pinned, but a continue there would answer in text, not draw.
     """
     use_json = supports_json_output()
     args, pinned_conv = _build_agy_args(
@@ -2946,9 +3016,18 @@ def _run_agy(
             conv_id = (result or {}).get("conversation_id") or ""
             if conv_id and pin:
                 _record_conv_id(workspace, conv_id)
+            stats.note_flag("timeout")  # agy's own deadline, not a generic error
+            stats.note_usage((result or {}).get("usage"))
             partial = (result.get("response") or "") if result is not None else stdout_answer
-            raise _print_timeout_error(timeout_s, partial)
+            raise _print_timeout_error(
+                timeout_s,
+                partial,
+                resumable=pin and resume_hint and bool(conv_id or pinned_conv),
+            )
         if proc.returncode != 0:
+            lost = _lost_conversation_error(proc.stderr, pinned_conv)
+            if lost is not None:
+                raise lost
             raise RuntimeError(
                 _with_quota_note(
                     f"agy exited {proc.returncode}\n"
@@ -2984,6 +3063,7 @@ def _run_agy(
             conv_id = (result or {}).get("conversation_id") or ""
             if conv_id and pin:
                 _record_conv_id(workspace, conv_id)
+            stats.note_usage((result or {}).get("usage"))  # the tokens were spent all the same
             partial = (result.get("response") or "") if result is not None else stdout_answer
             raise _finished_early_error(reason, partial, proc.stderr, model)
         if reason:
@@ -3228,6 +3308,7 @@ def _run_agy_watched(
         while proc.poll() is None:
             if time.time() > hard_deadline:
                 proc_tree.kill_tree(proc)  # the grandchild must die too — see proc_tree
+                stats.note_flag("timeout")  # popen, unlike run_captured, notes nothing
                 _watch_finish(rid, "error", "(timed out)", time.time() - start)
                 raise RuntimeError(f"agy timed out after {timeout_s + 30}s (watched)")
             if feed is not None:
@@ -3242,12 +3323,19 @@ def _run_agy_watched(
             # Before the exit code, as in _run_agy: agy 1.5.0+ exits 3 here, older 0.
             if stream is not None and stream.conv_id:
                 _record_conv_id(workspace, stream.conv_id)
+            stats.note_flag("timeout")
+            stats.note_usage((stream.result or {}).get("usage") if stream is not None else None)
             partial = ((stream.result or {}).get("response") or "") if stream is not None else ""
             _watch_finish(rid, "error", "(timed out)", time.time() - start)
-            raise _print_timeout_error(timeout_s, partial)
+            raise _print_timeout_error(
+                timeout_s, partial, resumable=bool(stream is not None and stream.conv_id)
+            )
         if proc.returncode != 0:
             _watch_finish(rid, "error", f"(agy exited {proc.returncode})", time.time() - start)
             stderr_text = "".join(err_chunks)
+            lost = _lost_conversation_error(stderr_text, pinned_conv)
+            if lost is not None:
+                raise lost
             raise RuntimeError(
                 _with_quota_note(
                     f"agy exited {proc.returncode}\nstderr: {stderr_text[-1000:]}",
@@ -3259,6 +3347,7 @@ def _run_agy_watched(
             # Same cut-short-but-exit-0 turn as _run_agy (a timeout was handled above).
             if stream is not None and stream.conv_id:
                 _record_conv_id(workspace, stream.conv_id)
+            stats.note_usage((stream.result or {}).get("usage") if stream is not None else None)
             partial = ((stream.result or {}).get("response") or "") if stream is not None else ""
             _watch_finish(rid, "error", f"(ended early: {reason})", time.time() - start)
             raise _finished_early_error(reason, partial, "".join(err_chunks), model)
@@ -3272,6 +3361,7 @@ def _run_agy_watched(
             if stream.conv_id:
                 _record_conv_id(workspace, stream.conv_id)
             if stream.result is not None:
+                stats.note_usage(stream.result.get("usage"))  # as _run_agy does
                 if schema is not None:
                     try:
                         answer = _structured_answer(stream.result, stream.conv_id or "")
@@ -3392,6 +3482,7 @@ def _run_agy_image_watched(
         while proc.poll() is None:
             if time.time() > hard_deadline:
                 proc_tree.kill_tree(proc)  # the grandchild must die too — see proc_tree
+                stats.note_flag("timeout")
                 _watch_finish(rid, "error", "(timed out)", time.time() - start)
                 raise RuntimeError(f"agy timed out after {timeout_s + 30}s (image/watch)")
             if feed is not None:
@@ -3429,6 +3520,7 @@ def _run_agy_image_watched(
             if _print_timed_out("".join(_err)):
                 # No image AND agy cut the turn at --print-timeout (exit 3 on 1.5.0+,
                 # 0 before): the timeout is the cause, not a missing file.
+                stats.note_flag("timeout")
                 raise RuntimeError(f"{_print_timeout_error(timeout_s)} ({fin_err})") from fin_err
             if agy_error is not None:
                 raise RuntimeError(f"{fin_err} (agy also failed: {agy_error})") from agy_error

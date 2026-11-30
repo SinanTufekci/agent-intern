@@ -9,8 +9,10 @@ code of its own. The middleware puts a small mutable ``CallNote`` in ``CURRENT_N
 the call runs. The shared spawn path (``proc_tree``) and a few bridges *note* what happened
 into it (exit code, timeout, missing CLI, cancellation, token counts); the middleware reads
 the note after the call. Contextvars follow ``asyncio.to_thread``, and the note is mutable,
-so the thread's notes are visible to the middleware. A thread pool does not copy the
-context: swarm workers therefore report through ``note_swarm`` with their result counts.
+so the thread's notes are visible to the middleware. A plain thread pool does not copy
+the context; the swarm submits its workers in a copy (``swarm._submit_in_context``), so
+their notes land here too, and it also reports its result counts through ``note_swarm``,
+which then decide the swarm's outcome (see ``classify``).
 
 This module is a leaf (standard library only) so ``proc_tree`` can import it. Nothing here
 may raise into a tool call: every public ``note_*`` and ``record`` swallows its own errors.
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import math
 import os
 import re
 import threading
@@ -215,10 +218,17 @@ def classify(
 ) -> tuple[bool, str, str]:
     """(ok, category, source) for one finished call. `source` is "spawn" when the exit status
     came from the process itself, "swarm" from worker counts, "text" when only the result
-    text was available, and "exception" for a raised error."""
-    for flag in ("cancelled", "not_installed", "timeout", "nesting"):
-        if flag in note.flags:
-            return False, flag, "spawn"
+    text was available, and "exception" for a raised error.
+
+    A swarm's workers run in a copy of the call's context (swarm._submit_in_context), so
+    one worker's timeout lands on the swarm's note too. Only a cancellation ends a whole
+    swarm; otherwise its worker counts decide, and a flag names the cause only when no
+    worker answered."""
+    if "cancelled" in note.flags:
+        return False, "cancelled", "spawn"
+    early = next((f for f in ("not_installed", "timeout", "nesting") if f in note.flags), None)
+    if early and note.workers is None:
+        return False, early, "spawn"
     if exc is not None:
         if type(exc).__name__ == "CliNotFound":
             return False, "not_installed", "exception"
@@ -232,7 +242,7 @@ def classify(
         if total and good == total:
             return True, "ok", "swarm"
         if good == 0:
-            return False, _text_category(text) or "error", "swarm"
+            return False, early or _text_category(text) or "error", "swarm"
         return True, "partial", "swarm"
     if note.spawns:
         if note.last_rc == 0:
@@ -495,11 +505,25 @@ def _is_swarm(r: dict) -> bool:
     return r.get("kind") in ("swarm", "preset") or r.get("workers") is not None
 
 
+def _percentile_s(ms: list[int], q: float) -> float:
+    """The nearest-rank `q` percentile of `ms`, in seconds (0.0 for no values)."""
+    if not ms:
+        return 0.0
+    ordered = sorted(ms)
+    rank = max(1, math.ceil(len(ordered) * q))
+    return round(ordered[rank - 1] / 1000, 1)
+
+
 def summarize(records: list[dict], days: Optional[int] = None, now: Optional[float] = None) -> dict:
     """Plain numbers for the table and the page. A swarm counts as one call of its own
     backend ("swarm", or "antigravity" for an image swarm); its workers are not separate
-    calls here. With `days`, also the chart's `series` for that range."""
+    calls here. With `days`, also the chart's `series` for that range.
+
+    Each backend's p50_s and p90_s are nearest-rank percentiles of the same durations
+    avg_s averages: an average alone hides whether most calls are quick and a few run
+    long, which is what decides a sensible timeout_s."""
     by_backend: dict[str, dict] = {}
+    durations: dict[str, list[int]] = defaultdict(list)
     per_day: dict[str, dict] = defaultdict(lambda: {"calls": 0, "ok": 0, "err": 0})
     per_week: dict[str, dict] = defaultdict(lambda: {"calls": 0, "ok": 0, "err": 0})
     swarms: list[dict] = []
@@ -525,6 +549,7 @@ def summarize(records: list[dict], days: Optional[int] = None, now: Optional[flo
         b["calls"] += 1
         b["ok" if ok else "err"] += 1
         b["ms"] += int(r.get("ms", 0))
+        durations[r.get("backend", "?")].append(int(r.get("ms", 0)))
         if not ok and r.get("cat") == "refused":
             b["refused"] = b.get("refused", 0) + 1
         elif not ok:
@@ -537,8 +562,10 @@ def summarize(records: list[dict], days: Optional[int] = None, now: Optional[flo
                 tokens[k] = tokens.get(k, 0) + v
         if _is_swarm(r):
             swarms.append(r)
-    for b in by_backend.values():
+    for name, b in by_backend.items():
         b["avg_s"] = round(b["ms"] / 1000 / b["calls"], 1) if b["calls"] else 0.0
+        b["p50_s"] = _percentile_s(durations[name], 0.5)
+        b["p90_s"] = _percentile_s(durations[name], 0.9)
         real = b["err"] - b.get("refused", 0)  # refused calls are the caller's, not the backend's
         b["error_rate"] = round(100 * real / b["calls"]) if b["calls"] else 0
     n = totals["calls"]
@@ -589,13 +616,13 @@ def render_table(
     else:
         lines += [
             "\n**Calls per backend**",
-            "| backend | calls | ok | errors | avg s | tokens in/out/cache |",
-            "|---|---|---|---|---|---|",
+            "| backend | calls | ok | errors | avg s | p50 s | p90 s | tokens in/out/cache |",
+            "|---|---|---|---|---|---|---|---|",
         ]
         for name, b in summary["backends"].items():
             lines.append(
                 f"| {name} | {b['calls']} | {b['ok']} | {b['err']} | {b['avg_s']} "
-                f"| {_tok(b['tokens'])} |"
+                f"| {b.get('p50_s', 0.0)} | {b.get('p90_s', 0.0)} | {_tok(b['tokens'])} |"
             )
         if days <= 31:  # past a month the per-week rows say the same in a readable length
             lines += [
