@@ -10,6 +10,8 @@ human-facing summary.
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-24
+
 ### Fixed
 
 - **Grok Build: cancelled turns no longer return pre-tool narration as a successful answer**
@@ -2315,7 +2317,8 @@ caller might copy becomes a guaranteed rejected call.
 
 - **BREAKING:** `antigravity_ask_stream` (superseded by watch mode).
 
-[Unreleased]: https://github.com/SinanTufekci/agent-intern/compare/v0.41.0...HEAD
+[Unreleased]: https://github.com/SinanTufekci/agent-intern/compare/v0.41.1...HEAD
+[0.41.1]: https://github.com/SinanTufekci/agent-intern/compare/v0.41.0...v0.41.1
 [0.41.0]: https://github.com/SinanTufekci/agent-intern/compare/v0.40.1...v0.41.0
 [0.40.1]: https://github.com/SinanTufekci/agent-intern/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/SinanTufekci/agent-intern/compare/v0.39.0...v0.40.0

@@ -3,7 +3,7 @@
     "intern": {
       "command": "uvx",
       "args": [
-        "agent-intern==0.41.0"
+        "agent-intern==0.41.1"
       ]
     }
   }
