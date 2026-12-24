@@ -1372,7 +1372,7 @@ def _read_response(conv_id: str) -> str:
                 entry.get("source") == "MODEL"
                 and entry.get("status") == "DONE"
                 and entry.get("type") == "PLANNER_RESPONSE"
-                and entry.get("content")
+                and (entry.get("content") or "").strip()
             ):
                 chunks.append(entry["content"])
     if chunks:
@@ -1460,7 +1460,7 @@ def _read_agy_history(conv_id: str) -> list[dict]:
             src == "MODEL"
             and typ == "PLANNER_RESPONSE"
             and e.get("status") == "DONE"
-            and e.get("content")
+            and (e.get("content") or "").strip()
         ):
             pending = e["content"].strip()  # keep the latest; it's the turn's final answer
     if pending is not None:
@@ -1483,9 +1483,10 @@ def _clean_tool_arg(value) -> str:
     return value.strip()
 
 
-def _entry_to_watch_lines(entry: dict) -> list[tuple[str, str]]:
+def _entry_to_watch_lines(entry: dict, cwd: str = "") -> list[tuple[str, str]]:
     """Richer per-entry breakdown for the watch window: the model's narration,
     the ACTUAL command it runs (from tool_calls), and a command-finished marker.
+    A tool that runs no command shows its name and target, relative to `cwd`.
 
     Returns a list of (kind, text) where kind is 'narration' | 'command' |
     'result'; the viewer maps kind to colour/symbol. A single planner step can
@@ -1496,18 +1497,30 @@ def _entry_to_watch_lines(entry: dict) -> list[tuple[str, str]]:
     etype = entry.get("type")
     lines: list[tuple[str, str]] = []
     if etype == "PLANNER_RESPONSE":
-        content = entry.get("content")
+        content = (entry.get("content") or "").strip()  # can be a bare newline (agy 1.6.4)
         if content:
-            lines.append(("narration", content.strip().splitlines()[0][:200]))
+            lines.append(("narration", content.splitlines()[0][:200]))
         for call in entry.get("tool_calls") or []:
             args = (call or {}).get("args") or {}
+            name = (call or {}).get("name") or ""
+            if name == "invoke_subagent":
+                lines.append(("narration", _subagent_line([_clean_tool_arg(args.get("Role"))])))
+                continue
             cmd = _clean_tool_arg(args.get("CommandLine"))
             if not cmd:
                 cmd = _clean_tool_arg(args.get("toolSummary") or args.get("toolAction"))
+            if not cmd:  # agy 1.6.4 stores neither, only the tool's own arguments
+                cmd = _tool_line(name, {k: _clean_tool_arg(v) for k, v in args.items()}, cwd)
             if cmd:
                 lines.append(("command", cmd[:200]))
-    elif etype == "RUN_COMMAND":
-        lines.append(("result", "command finished"))
+    elif etype == "RUN_COMMAND" or (
+        # What every finished tool is called on agy 1.6.4; starting a sub-agent is no command.
+        etype == "GENERIC" and "Created the following subagent" not in (entry.get("content") or "")
+    ):
+        failed = entry.get("exit_code") not in (None, 0)
+        lines.append(
+            ("result", f"exit code {entry['exit_code']}" if failed else "command finished")
+        )
     return lines
 
 
@@ -3600,6 +3613,8 @@ from watch_server import (  # noqa: E402, F401  (re-exported: see the comment ab
     _ensure_watch_server,
     _open_watch_window,
     _StreamWatch,
+    _subagent_line,
+    _tool_line,
     _watch_append,
     _watch_authorized,
     _watch_begin,

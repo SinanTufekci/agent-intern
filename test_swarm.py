@@ -239,6 +239,37 @@ def test_read_isolated_response_returns_last_planner(tmp_path):
     assert swarm._read_isolated_response(tmp_path, "c1") == "final"
 
 
+def test_a_workers_answer_is_its_own_not_its_sub_agents(tmp_path):
+    """agy runs a sub-agent as a conversation of its own beside the worker's, and it is often
+    the newer one. Picking the newest returned "Reported findings to parent agent."."""
+
+    def says(text):
+        return {"source": "MODEL", "status": "DONE", "type": "PLANNER_RESPONSE", "content": text}
+
+    brain = tmp_path / ".gemini" / "antigravity-cli" / "brain"
+    _make_brain(tmp_path, "worker", [says("Asking a sub-agent."), says("3"), says("\n")])
+    _make_brain(tmp_path, "sub", [says("Reported findings to parent agent.")])
+    _make_brain(tmp_path, "subsub", [says("Reported to sub.")])
+    for parent, child in (("worker", "sub"), ("sub", "subsub")):
+        listing = brain / parent / ".system_generated" / "subagents"
+        listing.mkdir()
+        (listing / f"{child}.json").write_text("{}", encoding="utf-8")
+    for age, name in enumerate(("subsub", "sub", "worker")):  # the worker's is the oldest
+        os.utime(brain / name, (1000 - age, 1000 - age))
+    assert swarm._only_conv(tmp_path) == "worker"
+    assert swarm._read_isolated_response(tmp_path, "worker") == "3"
+
+
+def test_a_transcript_the_viewer_cannot_read_does_not_fail_the_worker(tmp_path, monkeypatch):
+    _make_brain(tmp_path, "c1", [{"source": "MODEL"}])
+
+    def broken(*a):
+        raise IndexError("list index out of range")
+
+    monkeypatch.setattr(server, "_entry_to_watch_lines", broken)
+    swarm._Feed(tmp_path, 0, 0.0).pump()  # must not raise
+
+
 def test_read_isolated_response_raises_without_done(tmp_path):
     _make_brain(tmp_path, "c2", [{"source": "MODEL", "status": "RUNNING", "type": "X"}])
     with pytest.raises(RuntimeError):

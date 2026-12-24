@@ -384,7 +384,8 @@ def popen(args: list[str], *, starts_agent: bool = True, **popen_kwargs) -> subp
     (NestingTooDeep). `starts_agent=False` marks a spawn that only probes (`--version`,
     an auth or model-list check) or opens a viewer: it runs at any depth, so status
     and doctor keep working where delegation is refused. The default is guarded,
-    so a new call site that forgets the flag errs on the safe side.
+    so a new call site that forgets the flag errs on the safe side. With a `cwd`, an
+    inherited PWD is set to it.
 
     A backend CLI that is not installed raises CliNotFound, which names it and says
     how to install it (see CLIS)."""
@@ -398,7 +399,13 @@ def popen(args: list[str], *, starts_agent: bool = True, **popen_kwargs) -> subp
         stats.note_flag("cancelled")
         raise CallCancelled("the tool call was cancelled before the agent started")
     env = popen_kwargs.get("env")
-    popen_kwargs["env"] = {**(os.environ if env is None else env), DEPTH_ENV: str(depth + 1)}
+    env = {**(os.environ if env is None else env), DEPTH_ENV: str(depth + 1)}
+    # A shell exports PWD and we inherit it, but `cwd` moves only the process. opencode 2.x
+    # believes PWD, so it ran in the directory the host was started from, not the workspace.
+    cwd = popen_kwargs.get("cwd")
+    if cwd is not None and "PWD" in env:
+        env["PWD"] = os.path.abspath(cwd)
+    popen_kwargs["env"] = env
     try:
         proc = subprocess.Popen(args, **popen_kwargs)
     except FileNotFoundError as e:

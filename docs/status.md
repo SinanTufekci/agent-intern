@@ -6,6 +6,25 @@ Version-by-version compatibility notes: what changed upstream, what the bridge d
 
 ## Status & caveats
 
+- 🐛 **agy's sub-agents, and opencode's working directory — four fixes found while re-recording the demos.**
+  Windows, 2026-12-24, agy 1.6.4 and opencode 2.2.5.
+  - **Wrong answer from a swarm worker.** agy keeps a sub-agent's conversation beside its parent's. A swarm
+    worker's answer was read from the newest one, so a worker that delegated came back as successful
+    with *"Reported findings to parent agent."*. The parent lists its children in
+    `.system_generated/subagents/<id>.json`; those are now skipped. **Checked live:** a worker told to use a
+    sub-agent returned its own answer.
+  - **A watched `antigravity_image_swarm` failed** with `list index out of range`: on 1.6.4 the image is
+    always made by a sub-agent in the runs seen, and the parent writes a response of one newline while it waits.
+    Reproduced with a real transcript, fixed, and **checked live** with one image.
+  - **Steps that did not show.** `stream-json` reports a sub-agent as `step_type: "subagent"` (with
+    `subagent_info`), which the window ignored, and a 1.6.4 transcript has tool arguments but no `toolSummary`, and
+    `GENERIC` where a finished command used to be `RUN_COMMAND`. Both readers know the new shapes. What a
+    sub-agent does is not in its parent's stream, so the window says only that it was started.
+  - **opencode 2.x ran where the host was started.** It takes its directory from `PWD` and 2.x has no
+    `--dir`. Seen live with `PWD` left over from a shell: it answered about another project. Every spawn
+    with a working directory now sets an inherited `PWD` to it (`proc_tree.popen`); the same call then ran
+    in the workspace. **Not checked:** whether any other CLI reads `PWD`, and a run on macOS or Linux,
+    where a host started from a terminal always has it.
 - 🛑 **Stop button in the watch windows, and a cancelled watched call that kept running — fixed.** With
   `watch=true`, a host that cancelled a single-run tool (`*_ask`, `*_continue`, `antigravity_image`)
   left its agent running to the timeout, still spending quota and able to edit files: those calls ran in

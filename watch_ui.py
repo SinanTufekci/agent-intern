@@ -121,7 +121,7 @@ button{font:inherit;color:inherit}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}}
 @keyframes pop{0%{transform:scale(.5);opacity:.2}60%{transform:scale(1.18)}100%{transform:scale(1)}}
 .repo{flex:none;font:500 10.5px/1.7 var(--mono);color:var(--gtx);background:rgb(var(--g)/.08);border:1px solid rgb(var(--g)/.22);border-radius:6px;padding:0 6px;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mdl{flex:none;font:500 10.5px/1.7 var(--mono);color:var(--cyan);background:rgb(var(--c)/.08);border:1px solid rgb(var(--c)/.22);border-radius:6px;padding:0 6px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mdl{flex:0 1 auto;min-width:0;font:500 10.5px/1.7 var(--mono);color:var(--cyan);background:rgb(var(--c)/.08);border:1px solid rgb(var(--c)/.22);border-radius:6px;padding:0 6px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 kbd{font:600 10px/1 var(--mono);background:var(--s2);border:1px solid var(--bd);border-bottom-width:2px;border-radius:5px;padding:2px 5px;color:var(--tx2)}
 .stop{flex:none;display:inline-flex;align-items:center;gap:6px;background:transparent;border:1px solid var(--bd);color:var(--tx2);font:600 11.5px/1 var(--sans);padding:6px 10px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:color .15s,border-color .15s,background .15s}
 .stop svg{width:9px;height:9px}

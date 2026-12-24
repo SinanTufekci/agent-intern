@@ -276,16 +276,22 @@ def _isolated_brain(home: Path) -> Path:
 
 
 def _only_conv(home: Path) -> Optional[str]:
-    """The conversation id in an isolated HOME — exactly one per worker run.
+    """The worker's own conversation id in an isolated HOME.
 
-    If more than one somehow exists, pick the newest by mtime (defensive)."""
+    A worker that starts sub-agents (agy 1.6.4 makes images with one) has their
+    conversations beside its own, often newer than it. A parent lists them in
+    .system_generated/subagents/<id>.json, so those are left out: a sub-agent's last words
+    ("Reported findings to parent agent.") are not the worker's answer. If more than one
+    is left, pick the newest by mtime (defensive)."""
     brain = _isolated_brain(home)
     if not brain.exists():
         return None
     dirs = [c for c in brain.iterdir() if c.is_dir()]
     if not dirs:
         return None
-    return max(dirs, key=lambda c: c.stat().st_mtime).name
+    subs = {f.stem for d in dirs for f in d.glob(".system_generated/subagents/*.json")}
+    own = [d for d in dirs if d.name not in subs] or dirs
+    return max(own, key=lambda c: c.stat().st_mtime).name
 
 
 def _iso_transcript_entries(home: Path, conv_id: str) -> list[dict]:
@@ -312,7 +318,7 @@ def _read_isolated_response(home: Path, conv_id: str) -> str:
         if e.get("source") == "MODEL"
         and e.get("status") == "DONE"
         and e.get("type") == "PLANNER_RESPONSE"
-        and e.get("content")
+        and (e.get("content") or "").strip()  # agy writes a bare newline while it waits
     ]
     if not chunks:
         raise RuntimeError("no completed MODEL response in transcript")
@@ -349,12 +355,22 @@ def _print_timeout_result(index, timeout_s, stdout, home, t0, workspace) -> Work
 class _Feed:
     """Pumps a worker's isolated transcript into its watch channel as step events."""
 
-    def __init__(self, home: Path, index: int, start: float):
-        self._home, self._index, self._start = home, index, start
+    def __init__(self, home: Path, index: int, start: float, workspace: str = ""):
+        self._home, self._index, self._start, self._ws = home, index, start, workspace
         self._conv: Optional[str] = None
         self._cursor = 0
 
     def pump(self) -> None:
+        """Show what is new. The steps are only for the viewer: a transcript this cannot
+        read must not cost the worker its answer."""
+        import server
+
+        try:
+            self._pump()
+        except Exception as e:  # noqa: BLE001
+            server.log.debug("worker %s: no live steps: %r", self._index, e)
+
+    def _pump(self) -> None:
         import server
         import swarm_watch
 
@@ -366,7 +382,7 @@ class _Feed:
         entries = _iso_transcript_entries(self._home, self._conv)
         new = []
         for entry in entries[self._cursor :]:
-            new += server._watch_events(server._entry_to_watch_lines(entry), self._start)
+            new += server._watch_events(server._entry_to_watch_lines(entry, self._ws), self._start)
         self._cursor = max(self._cursor, len(entries))
         if new:
             swarm_watch.worker_append(self._index, new)
@@ -689,7 +705,7 @@ def _run_text_worker_watched(
         )
     home = _make_isolated_home()
     swarm_watch.worker_update(index, status="working", started=start)
-    feed = _Feed(home, index, start)
+    feed = _Feed(home, index, start, workspace)
     try:
         args = server._agy_base_args(timeout_s, plan)
         if model:
@@ -955,7 +971,7 @@ def _run_image_worker_watched(index, prompt, target, workspace, timeout_s) -> Wo
         )
     home = _make_isolated_home()
     swarm_watch.worker_update(index, status="working", started=start)
-    feed = _Feed(home, index, start)
+    feed = _Feed(home, index, start, workspace)
     try:
         os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
         wrapped = server._wrap_image_prompt(prompt, target)

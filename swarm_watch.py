@@ -737,10 +737,11 @@ function paintWorker(w){
  const steps=w.events.filter(e=>e.kind!=="result").length;
  $("cnt"+w.index).textContent=steps?steps+" step"+(steps===1?"":"s"):"";
  const rf=$("rf"+w.index);
- // How much of its time budget the worker has used; it stays there once the worker ends.
+ // How much of its time budget the worker has used. Full once it ends, like the single-run
+ // window's: a finished card with a nearly empty bar reads as work left undone.
  let frac=0;
  if(w.status==="working")frac=budget>0?Math.min(t/budget,.98):0.06;
- else if(ends(w.status))frac=budget>0?Math.min(t/budget,1):0;
+ else if(ends(w.status))frac=1;
  rf.className=w.status+(w.status==="working"&&frac>.75?" warn":"");
  rf.style.width=(frac*100).toFixed(1)+"%";
  rf.parentNode.title=w.status!=="queued"&&budget>0?fmtS(t)+" of the "+fmtS(budget)+" time budget":"";

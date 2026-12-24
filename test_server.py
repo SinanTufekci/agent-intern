@@ -2449,6 +2449,25 @@ def test_stream_watch_reports_the_real_command(watch_slot):
     assert _kinds() == [("command", "git status"), ("result", "command finished")]
 
 
+def test_stream_watch_says_when_agy_starts_a_sub_agent(watch_slot):
+    """agy 1.6.4 has a sub-agent make every image. The step has its own type, so the window
+    sat on "Waiting for the first step" for the whole time that took."""
+    info = {"subagents": [{"type_name": "research", "role": "Codebase Reader"}]}
+    sub = dict(step_index=2, step_type="subagent", tool_name="invoke_subagent")
+    _feed(
+        _ev(**sub, state="ACTIVE", subagent_info=info),
+        _ev(**sub, state="DONE", subagent_info=info),  # DONE means started: one line, no tick
+        _ev(step_index=4, step_type="system_message", state="DONE"),
+        _ev(
+            step_index=5, step_type="subagent", state="ACTIVE", subagent_info={"subagents": [None]}
+        ),
+    )
+    assert _kinds() == [
+        ("narration", "Started a sub-agent: Codebase Reader"),
+        ("narration", "Started a sub-agent"),
+    ]
+
+
 def test_stream_watch_ties_a_result_to_the_step_it_finishes(watch_slot):
     """Two tools running at once finish in any order; the step index says which is which."""
     _feed(
@@ -2899,6 +2918,34 @@ def test_entry_to_watch_lines_run_command_marker_and_skips_non_model():
     assert server._entry_to_watch_lines(rc) == [("result", "command finished")]
     user = {"source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "x"}
     assert server._entry_to_watch_lines(user) == []
+
+
+def test_entry_to_watch_lines_reads_a_transcript_of_agy_1_6_4(tmp_path):
+    """Shapes from a real image run: agy hands the image to a sub-agent, waits (a response
+    of one newline, which used to raise IndexError), then reads and copies the file."""
+
+    def step(kind, **fields):
+        return server._entry_to_watch_lines({"source": "MODEL", "type": kind, **fields}, ws)
+
+    def call(name, **args):
+        return {"name": name, "args": {k: json.dumps(v) for k, v in args.items()}}
+
+    ws = str(tmp_path)
+    started = call("invoke_subagent", Prompt="Generate an image", Role="Illustration Generator")
+    assert step("PLANNER_RESPONSE", tool_calls=[started]) == [
+        ("narration", "Started a sub-agent: Illustration Generator")
+    ]
+    assert step("GENERIC", content="Created At: x\nCreated the following subagent:\n{}") == []
+    assert step("PLANNER_RESPONSE", content="\n") == []
+    read = call("read_file", ImageOptions={"MediaResolution": "high"}, Path=str(tmp_path / "a.jpg"))
+    copy = call("run_command", CommandLine="cp a.jpg b.jpg")
+    assert step("PLANNER_RESPONSE", tool_calls=[read, copy]) == [
+        ("command", "read_file a.jpg"),
+        ("command", "cp a.jpg b.jpg"),
+    ]
+    assert step("GENERIC", content="Showing binary file") == [("result", "command finished")]
+    assert step("GENERIC", content="", exit_code=0) == [("result", "command finished")]
+    assert step("GENERIC", content="", exit_code=2) == [("result", "exit code 2")]
 
 
 # --------------------------------------------------------------------------
@@ -5330,6 +5377,8 @@ def test_the_pages_can_be_used_without_a_mouse_or_motion():
     assert 'el("button","exp"' in watch_ui.JS and 'el("button","open")' in swarm_watch._HTML
     # a jury can be all one backend: its columns need the jurors' roles, not only their logos
     assert 'el("div","role",j.role' in swarm_watch._HTML
+    # a finished card's bar is full: at the share of time used it looked like unfinished work
+    assert "else if(ends(w.status))frac=1;" in swarm_watch._HTML
 
 
 _WRAPPED_LINE = "This line is long enough that a model wrapped it at some column"

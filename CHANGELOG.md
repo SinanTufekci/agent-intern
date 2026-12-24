@@ -10,6 +10,33 @@ human-facing summary.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An Antigravity swarm worker that used a sub-agent could return the wrong answer.** agy runs a
+  sub-agent as a conversation of its own, and the bridge read whichever was newest: the worker came back as
+  successful with the sub-agent's last words ("Reported findings to parent agent."), not its own answer. Affects
+  `agent_swarm` and `preset_swarm`, watched or not. Single calls were not affected.
+- **A watched `antigravity_image_swarm` failed on agy 1.6.4** with `list index out of range`, although the images
+  had been made. agy now has a sub-agent make every image and writes an empty line while it waits, which
+  the step reader could not take. A step that cannot be read no longer fails a worker.
+- **opencode 2.x could run in the wrong directory.** It takes its directory from the `PWD` variable, not
+  from the one it is started in, so when the host had been started from a shell (any terminal on macOS or
+  Linux, Git Bash on Windows) opencode worked where the host was started instead of in the
+  `workspace` you passed: it read that project's files, and with a writing sandbox could have changed
+  them. Every backend now gets a `PWD` that matches its workspace. A call whose `workspace` was the
+  host's own directory was never affected. Since 0.35.0.
+- **Watch windows show what agy 1.6.4 is doing.** Starting a sub-agent is a step now, so an image run no longer
+  sits on "Waiting for the first step…" for half a minute, and an agy card on the swarm dashboard names the files
+  it reads instead of staying on "Starting…".
+- A long model name no longer runs under the clock in the watch window's header.
+- **A finished card's bar is full again** on the swarm dashboard, in the colour of how it ended. 0.42.0 left it at
+  the share of the time budget used, which looked like unfinished work; hover the bar for that number.
+
+### Docs
+
+- New recordings of the watch windows, the dashboard and a jury, and a new demo at the top of the README that
+  runs on opencode's free models.
+
 ## [0.42.0] - 2026-12-24
 
 ### Added

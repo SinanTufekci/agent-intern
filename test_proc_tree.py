@@ -677,6 +677,39 @@ def test_popen_without_an_env_passes_this_processs_environment_on(spawns, monkey
     assert spawns[0][1]["SOME_MARKER_VAR"] == "present"
 
 
+def _child_env(spawns, *args, **kwargs) -> dict:
+    with pytest.raises(_Spawned):
+        proc_tree.popen(*args, **kwargs)
+    return spawns[-1][1]
+
+
+def test_popen_makes_an_inherited_pwd_follow_the_cwd(spawns, monkeypatch, tmp_path):
+    """opencode 2.x trusts PWD over its real working directory, so a host started from a
+    shell sent it to that shell's directory whatever `workspace` said."""
+    monkeypatch.setenv("PWD", "/where/the/host/started")
+    ws = str(tmp_path)
+    assert _child_env(spawns, ["tool"], cwd=ws)["PWD"] == ws
+    mine = {"PWD": "/elsewhere"}
+    assert _child_env(spawns, ["tool"], cwd=ws, env=mine)["PWD"] == ws
+    assert mine == {"PWD": "/elsewhere"}  # the caller's dict is not touched
+    assert _child_env(spawns, ["tool"])["PWD"] == "/where/the/host/started"  # no cwd, no change
+    monkeypatch.chdir(tmp_path)
+    assert _child_env(spawns, ["tool"], cwd=".")["PWD"] == os.path.abspath(".")
+    monkeypatch.delenv("PWD")
+    assert "PWD" not in _child_env(spawns, ["tool"], cwd=ws)  # Windows: none to correct
+
+
+def test_a_real_child_sees_its_workspace_in_pwd(monkeypatch, tmp_path):
+    monkeypatch.setenv("PWD", str(REPO))
+    done = proc_tree.run_captured(
+        [sys.executable, "-c", "import os; print(os.environ['PWD']); print(os.getcwd())"],
+        timeout=30,
+        cwd=str(tmp_path),
+    )
+    pwd, cwd = done.stdout.splitlines()
+    assert os.path.samefile(pwd, tmp_path) and os.path.samefile(cwd, tmp_path)
+
+
 @pytest.mark.parametrize("depth", ["2", "3", "99"])
 def test_popen_at_the_limit_refuses_an_agent_run_and_starts_nothing(spawns, monkeypatch, depth):
     monkeypatch.setenv(proc_tree.DEPTH_ENV, depth)

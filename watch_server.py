@@ -303,6 +303,12 @@ def _tool_line(name: str, params: dict, cwd: str) -> str:
     return name
 
 
+def _subagent_line(roles: list) -> str:
+    """The step for agy handing work to its own sub-agents (every image, on 1.6.4)."""
+    named = ", ".join(str(r) for r in roles if r)
+    return f"Started a sub-agent: {named}" if named else "Started a sub-agent"
+
+
 class _StreamWatch:
     """Turns agy's `--output-format stream-json` stdout into live watch events.
 
@@ -320,6 +326,9 @@ class _StreamWatch:
 
     A tool that runs no shell command names its target in `parameters` instead, e.g.
     read_file's {"Path": …} (agy 1.6.4); _tool_line shows both, relative to init's cwd.
+    A sub-agent is a step of its own (step_type "subagent", with subagent_info{subagents:
+    [{type_name,role,initial_prompt}]}), DONE as soon as it has started; what it does is not in
+    this stream. Its report arrives as a "system_message" step without text.
 
     `state` is ACTIVE then DONE for a given step_index. agent_response text arrives
     as INCREMENTAL `text_delta` fragments that must be concatenated per step (the
@@ -406,6 +415,11 @@ class _StreamWatch:
                 self._emit("command", str(cmd)[:200], idx)
             elif state == "DONE":
                 self._emit("result", "command finished", idx)
+        elif stype == "subagent" and idx not in self._emitted:
+            self._emitted.add(idx)
+            subs = (step.get("subagent_info") or {}).get("subagents") or []
+            roles = [s.get("role") for s in subs if isinstance(s, dict)]
+            self._emit("narration", _subagent_line(roles)[:200])
 
 
 class _WatchFeed:
