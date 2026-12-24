@@ -10,14 +10,16 @@ human-facing summary.
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-24
+
 ### Changed
 
 - **The usage statistics page has a new design.** The number of calls and the chart lead; under them are the success
-  rate, the typical time (the median, with the time nine in ten calls stay within) and the tokens. Each number is
-  compared with the stretch before it, once your file reaches back that far. The backends are bars you can compare at a
-  glance, with their typical and slow times drawn on one scale, and a new card says what went wrong, how often, on
-  which backends and what to do about it. The chart can be read with the arrow keys or as a table, and dates no longer
-  mix your system's language into an English page. Nothing new is recorded.
+  rate, the typical time (the median, with the time nine in ten calls stay within) and the tokens. Calls,
+  success rate and typical time are compared with the stretch before, once your file reaches back that far. The backends
+  are bars you can compare at a glance, with their typical and slow times drawn on one scale, and a new card says what
+  went wrong, how often, on which backends and what to do about it. The chart can be read with the arrow keys or as a
+  table, and dates no longer mix your system's language into an English page. Nothing new is recorded.
 
 ## [0.43.0] - 2026-12-24
 
@@ -2433,7 +2435,8 @@ caller might copy becomes a guaranteed rejected call.
 
 - **BREAKING:** `antigravity_ask_stream` (superseded by watch mode).
 
-[Unreleased]: https://github.com/SinanTufekci/agent-intern/compare/v0.43.0...HEAD
+[Unreleased]: https://github.com/SinanTufekci/agent-intern/compare/v0.44.0...HEAD
+[0.44.0]: https://github.com/SinanTufekci/agent-intern/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/SinanTufekci/agent-intern/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/SinanTufekci/agent-intern/compare/v0.41.2...v0.42.0
 [0.41.2]: https://github.com/SinanTufekci/agent-intern/compare/v0.41.1...v0.41.2
