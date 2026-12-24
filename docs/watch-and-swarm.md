@@ -35,11 +35,11 @@ watched `grok_continue` or `opencode_continue` opens without history for the sam
 <td width="50%" align="center"><b><code>antigravity_image</code> — image inline</b></td>
 </tr>
 <tr>
-<td><img src="../assets/watch-ask.gif" width="100%" alt="Agent Intern window for a text ask: Claude's prompt as a chat bubble, the agent's live steps as a timeline (its narration, and each real command it runs ticked off with its duration), then the answer as a Markdown card"></td>
-<td><img src="../assets/watch-image.gif" width="100%" alt="Agent Intern window generating an image: the prompt bubble, the live step timeline, then the finished image shown inline"></td>
+<td><img src="../assets/watch-ask.gif" width="100%" alt="Agent Intern window for a text ask on a free opencode model: Claude's prompt as a chat bubble, the two files the agent reads ticked off in a live timeline, a Stop button beside the clock, then the answer as a Markdown card that opens at its first line, a table of the bugs it found"></td>
+<td><img src="../assets/watch-image.gif" width="100%" alt="Agent Intern window generating an image: the prompt bubble, the live steps (agy starts an image sub-agent, then saves the file), then the finished image shown inline, a robot sorting sticky notes at a desk"></td>
 </tr>
 </table>
-<sub>Real captures — the agent runs headless while the <b>Agent Intern</b> window renders the exchange as a chat conversation: Claude's prompt as a bubble, the live steps as a timeline (narration, and each <code>$</code> command ticked off ✓ with its duration), then the final Markdown answer or inline image.</sub>
+<sub>Real captures, sped up as marked — the agent runs headless while the <b>Agent Intern</b> window renders the exchange as a chat conversation: Claude's prompt as a bubble, the live steps as a timeline (narration, and each <code>$</code> command ticked off ✓ with its duration), then the final Markdown answer or inline image.</sub>
 </div>
 
 - **Cross-platform & best-effort.** Prefers a Chromium browser (`--app` mode) for the
@@ -110,7 +110,7 @@ watched `grok_continue` or `opencode_continue` opens without history for the sam
   its clock stops when the last worker finishes. Each card shows the backend's logo, the prompt, a status chip with a live
   clock, the latest step, a step count and a time bar that turns amber near the budget. A
   finished card shows the first words of its answer, or enough of its error to read how to fix
-  it, and its bar stays at the share of the budget it used. An opencode
+  it, and a full bar in the colour of how it ended (hover it for the time used). An opencode
   card is measured against opencode's raised budget. Use **↑/↓** to select a worker and **↵** to
   open its detail window.
 - **Coarse, not token-level.** The backends flush their step stream in chunks, so you
@@ -148,7 +148,7 @@ agent_swarm(tasks=[
 ```
 
 <div align="center">
-<img src="../assets/watch-swarm.gif" width="62%" alt="Agent Swarm dashboard: one card per worker with its backend's logo, prompt, a status chip with a live clock, its latest step and a time bar, under counters for running, queued, done and failed workers">
+<img src="../assets/watch-swarm.gif" width="62%" alt="Agent Swarm dashboard: one card per worker with its backend's logo, prompt, model, a status chip with a live clock, a stop button, its latest step and a time bar, under counters for running, queued, done and failed workers; a finished card shows the first words of its answer">
 <br>
 <sub><code>agent_swarm(..., watch=true)</code> — one card per worker, with its backend's logo; the counters and the done/failed bar move as workers finish. Click a card (or <b>↑/↓</b> then <b>↵</b>) to pop that agent into its own window.</sub>
 </div>
@@ -230,6 +230,12 @@ preset_swarm(preset="jury", material="<the full pitch text>")
 - **`watch=true`** opens the dashboard with one card per member, captioned with its role. A jury
   also gets its **score table** there, filled in as jurors finish, with the same numbers and ⚠ marks
   the host model receives; a juror's own window shows its verdict as text instead of JSON.
+
+<div align="center">
+<img src="../assets/watch-jury.gif" width="62%" alt="Agent Swarm dashboard for a jury of three free opencode models scoring a made-up pitch: as each juror finishes, its card shows its verdict and its column joins the score table at the bottom, with mean and spread per criterion; the last scores put a warning on Feasibility, where the jurors are 3 points apart">
+<br>
+<sub>A real jury on three free opencode models (a preset of its own, with two criteria), sped up as marked.</sub>
+</div>
 
 ### Your own presets
 

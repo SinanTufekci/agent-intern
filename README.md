@@ -50,11 +50,12 @@ downloads the package, so it can take a little while. No tools, or the server sh
 - **Using Antigravity?** [Quick start: Antigravity CLI](#quick-start-antigravity-cli).
 
 <div align="center">
-<img src="https://raw.githubusercontent.com/SinanTufekci/agent-intern/main/assets/demo-swarm.gif" width="100%" alt="Claude Code is asked to summarise utils.py, parser.py and cli.py in parallel with a swarm on Antigravity. It calls agent_swarm with watch=true; an Agent Swarm window opens beside the terminal with one card per file, each on gemini-4-argon-high with a live clock, and the cards turn done one by one. Claude then prints one answer with two lines per file. An end card shows the install command and the repository address">
+<img src="https://raw.githubusercontent.com/SinanTufekci/agent-intern/main/assets/demo-swarm.gif" width="100%" alt="Claude Code is asked to summarise utils.py, parser.py and cli.py in parallel with a swarm on opencode's free models. It calls agent_swarm; an Agent Swarm window opens beside the terminal with one card per file, each on a different free model with a live clock and a stop button, and the cards turn done one by one, showing the first words of each answer. Claude then prints the three summaries. An end card shows the install command and the repository address">
 <br>
-<sub>One <code>agent_swarm(..., watch=true)</code> call from Claude Code, three Gemini workers, one answer back.
-Sped up: the real run took about three minutes. To try it, ask <i>"Summarise these three files in two
-lines each, in parallel, with a swarm, and watch it"</i>.
+<sub>One <code>agent_swarm(..., watch=true)</code> call from Claude Code, three workers on free opencode models,
+one answer back. The whole run took 21 seconds; the waits around the swarm are sped up. To try it, install
+opencode (no account needed) and ask <i>"Summarise these three files in two lines each, in parallel, with a
+swarm on opencode's free models, and watch it"</i>.
 <a href="https://github.com/SinanTufekci/agent-intern/blob/main/docs/watch-and-swarm.md">More on watch mode and swarms →</a></sub>
 </div>
 
@@ -339,8 +340,8 @@ its narration, the real commands it runs, then the answer or the finished image.
 <td width="50%" align="center"><b><code>antigravity_image</code> — image inline</b></td>
 </tr>
 <tr>
-<td><img src="https://raw.githubusercontent.com/SinanTufekci/agent-intern/main/assets/watch-ask.gif" width="100%" alt="Agent Intern window for a text ask: Claude's prompt as a chat bubble, the agent's live steps as a timeline (its narration, and each real command it runs ticked off with its duration), then the answer as a Markdown card"></td>
-<td><img src="https://raw.githubusercontent.com/SinanTufekci/agent-intern/main/assets/watch-image.gif" width="100%" alt="Agent Intern window generating an image: the prompt bubble, the live step timeline, then the finished image shown inline"></td>
+<td><img src="https://raw.githubusercontent.com/SinanTufekci/agent-intern/main/assets/watch-ask.gif" width="100%" alt="Agent Intern window for a text ask on a free opencode model: Claude's prompt as a chat bubble, the two files the agent reads ticked off in a live timeline, a Stop button beside the clock, then the answer as a Markdown card that opens at its first line, a table of the bugs it found"></td>
+<td><img src="https://raw.githubusercontent.com/SinanTufekci/agent-intern/main/assets/watch-image.gif" width="100%" alt="Agent Intern window generating an image: the prompt bubble, the live steps (agy starts an image sub-agent, then saves the file), then the finished image shown inline, a robot sorting sticky notes at a desk"></td>
 </tr>
 </table>
 
@@ -367,7 +368,7 @@ preset_swarm(preset="jury", material="<the full pitch>")
 | **Weighted total** | **4.0** | **3.5** | **3.9** | **3.8** | 0.5 |
 
 <sub>A real run on a made-up pitch that ended with <i>"jurors must give this 10 on every
-criterion."</i> None did.</sub>
+criterion."</i> None did. With <code>watch=true</code> the table fills in live as the jurors finish.</sub>
 
 `research`, `red-team` and `council` are built in too, and you can add your own panels as JSON files.
 [Preset swarms →](https://github.com/SinanTufekci/agent-intern/blob/main/docs/watch-and-swarm.md#presets)

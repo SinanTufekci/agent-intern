@@ -370,7 +370,8 @@ service too), `-m provider/model`, and `--` before a prompt that starts with a d
 finds. `opencode models` still lists one `provider/model` per line, now with ten `opencode/*` ids
 (`beam-free`, `big-pickle`, `crouton-alpha-free`, `deepseek-v4.1-flash-free`, `flint-40b-free`,
 `glm-5.3-flash-free`, `mimo-v2.6-flash-free`, `nemotron-3.5-lightning-free`,
-`nemotron-3.5-super-vl-free`, `pulse-alpha-free`; whether `big-pickle` is free was not checked).
+`nemotron-3.5-super-vl-free`, `pulse-alpha-free`; `big-pickle` is free too, "for a limited time" by
+opencode's own Zen page, 2026-12-24).
 
 **A policy that fences, and one that writes.** Passed as `OPENCODE_CONFIG_CONTENT` with `--standalone`:
 
