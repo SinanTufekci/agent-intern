@@ -10,7 +10,6 @@ Import server, not this module: server resolves every name in __all__ as
 `server.<name>`, so callers written against server keep working.
 """
 
-import asyncio
 import time
 from typing import Optional
 
@@ -76,8 +75,12 @@ async def muse_ask(
     muse_bridge.validate_sandbox(sandbox)
     model = muse_bridge.validate_model(model)
     if watch:
-        return await asyncio.to_thread(
-            _run_muse_watched, prompt, ws, sandbox, model, False, timeout_s
+        return await server._run_with_progress(
+            _run_muse_watched,
+            (prompt, ws, sandbox, model, False, timeout_s),
+            ctx,
+            timeout_s,
+            label="muse",
         )
     return await server._run_with_progress(
         muse_bridge.run_muse,
@@ -120,8 +123,12 @@ async def muse_continue(
     ws = muse_bridge.normalize_workspace(workspace)
     muse_bridge.validate_sandbox(sandbox)
     if watch:
-        return await asyncio.to_thread(
-            _run_muse_watched, prompt, ws, sandbox, None, True, timeout_s
+        return await server._run_with_progress(
+            _run_muse_watched,
+            (prompt, ws, sandbox, None, True, timeout_s),
+            ctx,
+            timeout_s,
+            label="muse",
         )
     return await server._run_with_progress(
         muse_bridge.run_muse,

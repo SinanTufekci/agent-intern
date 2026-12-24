@@ -394,7 +394,7 @@ def popen(args: list[str], *, starts_agent: bool = True, **popen_kwargs) -> subp
         stats.note_flag("nesting")
         raise NestingTooDeep(nesting_refusal(depth))
     call = CURRENT_CALL.get()
-    if starts_agent and call is not None and call.cancelled:
+    if starts_agent and call is not None and call.is_cancelled():
         stats.note_flag("cancelled")
         raise CallCancelled("the tool call was cancelled before the agent started")
     env = popen_kwargs.get("env")
@@ -429,10 +429,32 @@ def popen(args: list[str], *, starts_agent: bool = True, **popen_kwargs) -> subp
 
 
 class Call:
-    """One tool call. The processes started while it is CURRENT_CALL belong to it."""
+    """One tool call, or one worker of a swarm. The processes started while it is
+    CURRENT_CALL belong to it, and to its `parent`: cancelling a swarm's call stops every
+    worker, while one worker's own Call can be stopped without touching the others."""
 
-    def __init__(self) -> None:
+    def __init__(self, parent: Optional["Call"] = None) -> None:
+        self.parent = parent
         self.cancelled = False
+        self.stopped = False  # by the user, from a watch window (see stop_call)
+
+    def within(self, other: "Call") -> bool:
+        """Whether this is `other` or one of its descendants."""
+        call: Optional[Call] = self
+        while call is not None:
+            if call is other:
+                return True
+            call = call.parent
+        return False
+
+    def is_cancelled(self) -> bool:
+        """Whether this call, or one it belongs to, was cancelled."""
+        call: Optional[Call] = self
+        while call is not None:
+            if call.cancelled:
+                return True
+            call = call.parent
+        return False
 
 
 class CallCancelled(RuntimeError):
@@ -459,7 +481,7 @@ def _register(proc: subprocess.Popen, call: Optional[Call]) -> None:
     with _LIVE_LOCK:
         _prune_locked()
         _LIVE[id(proc)] = (proc, call)
-        late = call is not None and call.cancelled
+        late = call is not None and call.is_cancelled()
     if late:  # the call was cancelled while this process was starting
         _kill_procs([proc])
 
@@ -473,7 +495,7 @@ def live_processes(call: Optional[Call] = None) -> list:
     """The recorded agent processes still running (of `call`, if given)."""
     with _LIVE_LOCK:
         _prune_locked()
-        return [p for p, c in _LIVE.values() if call is None or c is call]
+        return [p for p, c in _LIVE.values() if call is None or (c and c.within(call))]
 
 
 def _kill_procs(procs: list) -> int:
@@ -499,12 +521,19 @@ def cancel_call(call: Call, wait: bool = True) -> int:
     with _LIVE_LOCK:
         call.cancelled = True  # under the lock, so _register sees it or we see the proc
         _prune_locked()
-        procs = [p for p, c in _LIVE.values() if c is call]
+        procs = [p for p, c in _LIVE.values() if c is not None and c.within(call)]
     if wait:
         return _kill_procs(procs)
     if procs:
         threading.Thread(target=_kill_procs, args=(procs,), daemon=True).start()
     return len(procs)
+
+
+def stop_call(call: Call) -> int:
+    """cancel_call for the user's Stop button: also marks the call `stopped`, so its
+    runner can say the user ended it instead of reporting the kill as a crash."""
+    call.stopped = True
+    return cancel_call(call, wait=False)
 
 
 def kill_all() -> int:

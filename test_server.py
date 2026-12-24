@@ -13,10 +13,14 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -25,6 +29,7 @@ import codex_bridge
 import copilot_bridge
 import cursor_bridge
 import doctor
+import proc_tree
 import server
 import swarm
 import watch_server
@@ -5081,3 +5086,306 @@ def test_the_watch_header_shows_the_model_as_a_chip_beside_the_backend_name():
     assert '$("bkname").textContent=NAMES[AGENT]||AGENT;' in watch_ui.JS
     assert 'const m=$("mdl");m.hidden=!model;' in watch_ui.JS
     assert 'id="mdl"' in watch_ui.BODY and ".mdl{" in watch_ui.BASE_CSS
+
+
+# --------------------------------------------------------------------------
+# watch mode: the Stop button
+# --------------------------------------------------------------------------
+
+
+def _post(url, **headers):
+    req = urllib.request.Request(url, method="POST", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def _watched_sleeper(procs, begun, late_answer=None):
+    """A watched runner in the shape every bridge has, around a real (python) child."""
+
+    def run():
+        rid = server._watch_begin("t", time.time(), 60, "codex", prompt="p")
+        proc = proc_tree.popen(
+            [sys.executable, "-c", "import time; time.sleep(120)"],
+            start_new_session=os.name != "nt",  # kill_tree's POSIX branch needs its group
+        )
+        procs.append(proc)
+        begun.set()
+        proc.wait()
+        if late_answer is not None:
+            server._watch_finish(rid, "done", late_answer, 1.0)
+            return late_answer
+        server._watch_finish(rid, "error", "codex exited -9", 1.0)
+        raise RuntimeError("codex exited -9")
+
+    return run
+
+
+def _press_stop(run):
+    """Start `run` as a tool call, press Stop over HTTP, and return the call's outcome."""
+    begun, port = threading.Event(), server._ensure_watch_server()
+    procs = []
+
+    async def scenario():
+        task = asyncio.ensure_future(
+            server._run_with_progress(run(procs, begun), (), None, 60, label="codex")
+        )
+        assert await asyncio.to_thread(begun.wait, 30)
+        snap = server._watch_snapshot("main")
+        assert snap["status"] == "working" and snap["can_stop"] is True
+        base = f"http://127.0.0.1:{port}"
+        url = f"{base}/stop?id=main&started={snap['started']!r}&k={_tok()}"
+        assert await asyncio.to_thread(lambda: _post(url, Origin=base)) == 204
+        return await task
+
+    try:
+        return asyncio.run(scenario()), procs
+    except RuntimeError as e:
+        return e, procs
+
+
+def test_stop_ends_the_agent_and_tells_the_host_who_did_it(monkeypatch):
+    flags = []
+    monkeypatch.setattr(server.stats, "note_flag", flags.append)
+    err, procs = _press_stop(_watched_sleeper)
+    assert procs[0].wait(timeout=30) is not None
+    assert str(err).startswith("The user stopped this codex run from its watch window after ")
+    assert server.STOPPED_ADVICE in str(err)
+    assert "exited -9" not in str(err)  # the kill is not a crash
+    assert flags == ["cancelled"]
+    snap = server._watch_snapshot("main")
+    assert snap["status"] == "stopped" and snap["answer"].startswith("You stopped this agent.")
+
+
+def test_an_answer_that_beat_the_stop_is_returned_with_a_note():
+    out, _ = _press_stop(lambda procs, begun: _watched_sleeper(procs, begun, "the answer"))
+    assert out == f"[agent-intern] {server.STOPPED_LATE}\n\nthe answer"
+    assert server._watch_snapshot("main")["status"] == "done"
+
+
+@pytest.fixture
+def stoppable():
+    """A working run with a tool call behind it: (base URL, good path, its Call)."""
+    call = proc_tree.Call()
+    token = proc_tree.CURRENT_CALL.set(call)
+    try:
+        rid = server._watch_begin("t", 1234.5678, 60, "codex")
+    finally:
+        proc_tree.CURRENT_CALL.reset(token)
+    base = f"http://127.0.0.1:{server._ensure_watch_server()}"
+    return base, f"/stop?id={rid}&started=1234.5678&k={_tok()}", call
+
+
+def test_stop_is_refused_without_the_token_or_from_another_page(stoppable):
+    base, good, call = stoppable
+    wrong_token = good.replace(_tok(), "wrong")
+    assert _post(base + wrong_token, Origin=base) == 403
+    assert _post(base + good) == 403  # nothing says it came from our page
+    assert _post(base + good, Origin="http://evil.example") == 403
+    assert _post(base + good, Origin="null") == 403
+    assert _post(base + good, **{"Sec-Fetch-Site": "cross-site"}) == 403
+    assert _post(base + good, Origin="http://evil.example", Host="evil.example") == 403
+    assert _post(f"{base}/elsewhere?k={_tok()}", Origin=base) == 404
+    with pytest.raises(urllib.error.HTTPError):  # and a link or an <img> cannot do it
+        urllib.request.urlopen(base + good.replace("k=", "x="), timeout=10)
+    urllib.request.urlopen(base + good, timeout=10).close()  # GET /stop is just the page
+    assert not call.stopped
+    assert _post(base + good, **{"Sec-Fetch-Site": "same-origin"}) == 204
+    assert call.stopped
+
+
+@pytest.mark.parametrize("swap", ["started=99.5", "started=", "started=nan", "started=x"])
+def test_stop_names_the_run_it_was_shown(stoppable, swap):
+    # The next run reuses the slot: a late click must not end a run nobody has seen.
+    base, good, call = stoppable
+    assert _post(base + good.replace("started=1234.5678", swap), Origin=base) == 409
+    assert not call.stopped
+
+
+def test_a_finished_run_cannot_be_stopped(stoppable):
+    base, good, call = stoppable
+    server._watch_finish("main", "done", "a", 1.0)
+    assert _post(base + good, Origin=base) == 409
+    assert not call.stopped
+
+
+def test_a_run_without_a_tool_call_offers_no_stop_button():
+    rid = server._watch_begin("t", 5.0)
+    assert server._watch_snapshot(rid)["can_stop"] is False
+    assert watch_server._watch_stop(rid, "5.0") is False
+
+
+def test_a_run_the_host_cancelled_does_not_blame_the_user(stoppable):
+    proc_tree.cancel_call(stoppable[2])
+    server._watch_finish("main", "error", "exited -9", 1.0)
+    snap = server._watch_snapshot("main")
+    assert snap["status"] == "stopped"
+    assert snap["answer"].startswith("The app that asked for this run cancelled it")
+
+
+# --------------------------------------------------------------------------
+# watch mode: what a tool step says
+# --------------------------------------------------------------------------
+
+
+def test_tool_line_names_what_the_tool_works_on(tmp_path):
+    cwd = str(tmp_path / "repo")
+    inside = os.path.join(cwd, "src", "app.py")
+    line = watch_server._tool_line
+    assert line("read_file", {"Path": inside}, cwd) == f"read_file {os.path.join('src', 'app.py')}"
+    # a folder that only starts with the same letters is not inside it
+    beside = os.path.join(cwd + "-old", "a.py")
+    assert line("read_file", {"Path": beside}, cwd) == f"read_file {beside}"
+    assert line("grep", {"Content": "x", "SearchQuery": "TODO"}, cwd) == "grep TODO"
+    assert line("write_file", {"Content": "secret text"}, cwd) == "write_file"
+    assert line("odd", {"Path": 3, "Url": "  "}, cwd) == "odd"
+    assert line("odd", None, "") == "odd"
+
+
+def test_stream_watch_shows_the_file_a_tool_reads(watch_slot, tmp_path):
+    _feed(
+        json.dumps({"event": "init", "conversation_id": "c", "init": {"cwd": str(tmp_path)}}),
+        _ev(
+            step_index=2,
+            state="ACTIVE",
+            step_type="tool",
+            tool_name="read_file",
+            tool_info={"name": "read_file", "parameters": {"Path": str(tmp_path / "notes.md")}},
+        ),
+    )
+    assert _kinds() == [("command", "read_file notes.md")]
+
+
+# --------------------------------------------------------------------------
+# watch mode: the pages' look and their Markdown
+# --------------------------------------------------------------------------
+
+
+def _themes():
+    """The colour variables of the dark and the light theme, as {name: value}."""
+    import watch_ui
+
+    css = watch_ui.BASE_CSS
+    dark, light = css.split("@media (prefers-color-scheme:light)", 1)
+    light = light.split("}}", 1)[0]
+    return [dict(re.findall(r"--([a-z0-9]+):([^;]+);", part)) for part in (dark, light)]
+
+
+def test_both_themes_define_every_colour_the_pages_use():
+    import stats_page
+    import swarm_watch
+
+    dark, light = _themes()
+    assert set(dark) - set(light) == {"sans", "mono"} and set(light) <= set(dark)
+    for html in (server._watch_html(), swarm_watch._HTML, swarm_watch._WORKER_HTML):
+        assert set(re.findall(r"var\(--([a-z0-9]+)\)", html)) <= set(dark)
+    own = set(re.findall(r"--([a-z0-9]+):", stats_page.PAGE))
+    assert set(re.findall(r"var\(--([a-z0-9]+)\)", stats_page.PAGE)) <= set(dark) | own
+
+
+def _luminance(rgb):
+    v = [x / 255 for x in rgb]
+    v = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+
+
+def _contrast(a, b):
+    hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+@pytest.mark.parametrize("theme", [0, 1], ids=["dark", "light"])
+def test_text_is_readable_in_both_themes(theme):
+    """WCAG AA (4.5:1) for every text colour on the surfaces it is set on."""
+
+    def rgb(h):
+        h = h.strip().lstrip("#")
+        h = "".join(c * 2 for c in h) if len(h) == 3 else h
+        return tuple(int(h[i : i + 2], 16) for i in (0, 2, 4))
+
+    t = _themes()[theme]
+    for name in ("tx", "tx2", "tx3", "green", "cyan", "red", "amber"):
+        for surface in ("bg", "s1", "s2"):
+            ratio = _contrast(rgb(t[name]), rgb(t[surface]))
+            assert ratio >= 4.5, f"--{name} on --{surface}: {ratio:.2f}"
+    for tint in "gcra":  # chips: tinted text on a 10% wash of its own accent
+        accent, base = [int(x) for x in t[tint].split()], rgb(t["s1"])
+        wash = [a * 0.1 + b * 0.9 for a, b in zip(accent, base, strict=True)]
+        ratio = _contrast(rgb(t[tint + "tx"]), wash)
+        assert ratio >= 4.5, f"--{tint}tx on its chip: {ratio:.2f}"
+
+
+def test_the_pages_can_be_used_without_a_mouse_or_motion():
+    import swarm_watch
+    import watch_ui
+
+    for html in (server._watch_html(), swarm_watch._HTML, swarm_watch._WORKER_HTML):
+        assert "@media (prefers-reduced-motion:reduce)" in html
+        assert ":focus-visible{outline:2px" in html
+        assert 'id="live" role="status"' in html  # what a screen reader is told
+        assert html.count("function stopButton(") == 1
+    assert "<button type='button' class='trace-head' aria-expanded=" in watch_ui.JS
+    assert 'el("button","exp"' in watch_ui.JS and 'el("button","open")' in swarm_watch._HTML
+    # a jury can be all one backend: its columns need the jurors' roles, not only their logos
+    assert 'el("div","role",j.role' in swarm_watch._HTML
+
+
+_WRAPPED_LINE = "This line is long enough that a model wrapped it at some column"
+_MD_CASES = {
+    "wrapped prose is one paragraph": (
+        f"{_WRAPPED_LINE}\nand went on.",
+        f"<div class='p'>{_WRAPPED_LINE} and went on.</div>",
+    ),
+    "short lines keep their breaks": (
+        "Saved to x.png\nformat=PNG",
+        "<div class='p'>Saved to x.png\nformat=PNG</div>",
+    ),
+    "a year at a line start is no list": (
+        f"{_WRAPPED_LINE} in\n2024. Then",
+        f"<div class='p'>{_WRAPPED_LINE} in 2024. Then</div>",
+    ),
+    "html stays text": (
+        "<img src=x onerror=alert(1)>",
+        "<div class='p'>&lt;img src=x onerror=alert(1)&gt;</div>",
+    ),
+}
+
+
+def test_markdown_is_rendered_and_escaped():
+    """md() itself, run by node against a stub page. The rest of the suite cannot see it."""
+    import watch_ui
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    stub = (
+        "const any=new Proxy(function(){},{get:(t,k)=>k===Symbol.toPrimitive?()=>'':any,"
+        "set:()=>true,apply:()=>any,construct:()=>any});"
+        "globalThis.window=globalThis.document=any;globalThis.location={search:''};"
+    )
+    extra = {
+        "tasks": "- [ ] todo\n- [x] done\n- plain",
+        "table": "| a | b |\n|:--|--:|\n| x \\| y | 2 |",
+        "fence": "````md\n```py\nx\n```\n````\nafter",
+        "evil": "[x](javascript:alert(1)) `</code><script>alert(1)</script>`\n<b onx='1'>",
+    }
+    cases = {k: v[0] for k, v in _MD_CASES.items()} | extra
+    run = (
+        f"const C={json.dumps(cases)},O={{}};for(const k in C)O[k]=md(C[k]);"
+        f"O.kept=md({json.dumps(_WRAPPED_LINE + chr(10) + '  next')},true);"
+        "process.stdout.write(JSON.stringify(O));"
+    )
+    script = "(()=>{" + stub + watch_ui.BASE_JS + watch_ui.JS + run + "})()"
+    done = subprocess.run([node, "-"], input=script.encode("utf-8"), capture_output=True)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")[-800:]
+    out = json.loads(done.stdout.decode("utf-8"))
+    for name, (_, want) in _MD_CASES.items():
+        assert out[name] == want, name
+    assert out["tasks"].count("role='listitem'") == 3
+    assert "aria-label='To do'" in out["tasks"] and "aria-label='Done'" in out["tasks"]
+    assert "<td>x | y</td><td class='ar'>2</td>" in out["table"]
+    assert out["fence"].count("<pre") == 1 and out["fence"].endswith("<div class='p'>after</div>")
+    assert "<script" not in out["evil"] and "<b" not in out["evil"] and "<a" not in out["evil"]
+    assert f"{_WRAPPED_LINE}\n  next" in out["kept"]  # error output keeps every break

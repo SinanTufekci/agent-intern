@@ -330,7 +330,8 @@ rules files weren't tested). Any other host that speaks stdio MCP *should* work 
 ### Watch it work
 
 Add `watch=true` to any call and a small **Agent Intern** window streams the sub-agent's steps live —
-its narration, the real commands it runs, then the answer or the finished image.
+its narration, the real commands it runs, then the answer or the finished image. Changed your mind?
+**Stop** in the window ends the agent, and your host model is told that you did it.
 
 <table>
 <tr>

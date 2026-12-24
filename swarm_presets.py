@@ -668,35 +668,105 @@ def _stats(vals: list) -> tuple[Optional[float], Optional[float]]:
     return sum(got) / len(got), (max(got) - min(got)) if len(got) > 1 else None
 
 
+def scoreboard(p: Preset, verdicts: list[Optional[Verdict]]) -> Optional[dict]:
+    """The jury's score table as data: one column per juror with a total, in panel order,
+    and one row per criterion. None while no juror has been scored. `verdicts` may hold
+    None for a juror still at work. render_jury and the dashboard both draw this one, so
+    the numbers in the window are the numbers the host model gets."""
+    scored = [(i, v) for i, v in enumerate(verdicts) if v is not None and v.total is not None]
+    if not scored:
+        return None
+    lo, hi = p.scale
+    wsum = sum(c.weight for c in p.rubric)
+    rows = []
+    for c in p.rubric:
+        vals = [v.scores.get(c.id) for _, v in scored]
+        mean, spread = _stats(vals)
+        rows.append(
+            {
+                "label": c.label,
+                "weight": c.weight / wsum,
+                "scores": vals,
+                "mean": mean,
+                "spread": spread,
+                "flag": spread is not None and spread >= p.disagree_at,
+            }
+        )
+    mean, spread = _stats([v.total for _, v in scored])
+    return {
+        "lo": lo,
+        "hi": hi,
+        "disagree_at": p.disagree_at,
+        "of": len(p.members),
+        "jurors": [
+            {"index": i, "role": v.role, "backend": v.backend, "total": v.total} for i, v in scored
+        ],
+        "rows": rows,
+        "mean": mean,
+        "spread": spread,
+    }
+
+
+def juror_markdown(p: Preset, v: Verdict) -> str:
+    """One juror's verdict for its window. The juror itself answers in JSON."""
+    if v.total is None:
+        return f"Not scored: {v.problem}.\n\n{v.raw}"
+    out = [f"**{v.total:.1f} / {p.scale[1]}** weighted total."]
+    if v.problem:
+        out.append(f"Not fully scored: {v.problem}.")
+    if v.verdict:
+        out.append(v.verdict)
+    rows = [
+        f"| {_cell(c.label)} | {_num(v.scores.get(c.id))} | {_cell(v.reasons.get(c.id, ''))} |"
+        for c in p.rubric
+    ]
+    out.append("\n".join(["| Criterion | Score | Why |", "|---|---:|---|", *rows]))
+    for heading, items in (("Strengths", v.strengths), ("Weaknesses", v.weaknesses)):
+        if items:
+            out.append("\n".join([f"### {heading}", *(f"- {' '.join(x.split())}" for x in items)]))
+    return "\n\n".join(out)
+
+
+def _dashboard_view(p: Preset) -> swarm.DashboardView:
+    """What a watched jury shows on its dashboard: the scores as they come in, and each
+    juror's verdict as text."""
+
+    def verdict(i: int, r) -> Verdict:
+        return score(p, p.members[i].role, p.members[i].backend, r)
+
+    return swarm.DashboardView(
+        answer=lambda i, text: juror_markdown(
+            p, verdict(i, swarm.WorkerResult(i, True, answer=text))
+        ),
+        scores=lambda results: scoreboard(
+            p, [verdict(i, r) if r is not None else None for i, r in enumerate(results)]
+        ),
+    )
+
+
 def render_jury(p: Preset, verdicts: list[Verdict]) -> str:
     lo, hi = p.scale
     scored = [v for v in verdicts if v.total is not None]
-    out = [_header(p, sum(1 for v in verdicts if v.total is not None), "scored")]
-    if scored:
-        wsum = sum(c.weight for c in p.rubric)
+    out = [_header(p, len(scored), "scored")]
+    board = scoreboard(p, verdicts)
+    if board:
         cols = [_cell(f"{v.role} · {v.backend}") for v in scored]
         out.append(f"## Scores ({lo}–{hi})")
         out.append("| Criterion | Weight | " + " | ".join(cols) + " | Mean | Spread |")
         out.append("|---|---:|" + "---:|" * len(cols) + "---:|---:|")
-        flagged = []
-        for c in p.rubric:
-            vals = [v.scores.get(c.id) for v in scored]
-            mean, spread = _stats(vals)
-            mark = ""
-            if spread is not None and spread >= p.disagree_at:
-                mark = " ⚠"
-                flagged.append(c.label)
+        for row in board["rows"]:
+            mark = " ⚠" if row["flag"] else ""
             out.append(
-                f"| {_cell(c.label)} | {c.weight / wsum:.2f} | "
-                + " | ".join(_num(x) for x in vals)
-                + f" | {_num(mean)} | {_num(spread)}{mark} |"
+                f"| {_cell(row['label'])} | {row['weight']:.2f} | "
+                + " | ".join(_num(x) for x in row["scores"])
+                + f" | {_num(row['mean'])} | {_num(row['spread'])}{mark} |"
             )
-        tmean, tspread = _stats([v.total for v in scored])
         out.append(
             "| **Weighted total** | | "
             + " | ".join(f"**{v.total:.1f}**" for v in scored)
-            + f" | **{tmean:.1f}** | {_num(tspread)} |"
+            + f" | **{board['mean']:.1f}** | {_num(board['spread'])} |"
         )
+        flagged = [row["label"] for row in board["rows"] if row["flag"]]
         if flagged:
             out.append(
                 f"\n⚠ The jurors are {p.disagree_at:g} or more points apart on "
@@ -783,6 +853,8 @@ def run(
         for m in p.members
     ]
     extra = {"on_progress": on_progress} if on_progress is not None else {}
+    if watch and p.kind == "jury":
+        extra["view"] = _dashboard_view(p)
     results = swarm.swarm_agents(
         tasks,
         max_concurrency,

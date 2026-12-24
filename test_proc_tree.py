@@ -1375,3 +1375,51 @@ def test_the_server_kills_what_is_left_when_it_stops(monkeypatch):
     server.main([])
     assert order[-2:] == ["run", "kill_all"]
     assert ("atexit", proc_tree.kill_all) in order
+
+
+def _wait_for(check, seconds=20):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_stopping_one_worker_leaves_the_others_and_their_swarm_running(registry):
+    swarm_call = proc_tree.Call()
+    one, two = proc_tree.Call(swarm_call), proc_tree.Call(swarm_call)
+    a = _in_call(one, proc_tree.popen, ["codex", "exec", "a"])
+    b = _in_call(two, proc_tree.popen, ["codex", "exec", "b"])
+    assert proc_tree.live_processes(swarm_call) == [a, b]  # a worker's processes are the swarm's
+
+    assert proc_tree.stop_call(one) == 1
+    assert _wait_for(lambda: registry == [a])  # killed off-thread
+    assert one.stopped and one.is_cancelled()
+    assert not two.is_cancelled() and not swarm_call.is_cancelled()
+    with pytest.raises(proc_tree.CallCancelled):  # a retry inside the stopped worker
+        _in_call(one, proc_tree.popen, ["codex", "exec", "a again"])
+
+
+def test_cancelling_a_swarms_call_reaches_every_worker(registry):
+    swarm_call = proc_tree.Call()
+    workers = [proc_tree.Call(swarm_call) for _ in range(2)]
+    procs = [_in_call(w, proc_tree.popen, ["codex", "exec", "x"]) for w in workers]
+    assert proc_tree.cancel_call(swarm_call) == 2
+    assert registry == procs
+    assert all(w.is_cancelled() and not w.stopped for w in workers)
+    with pytest.raises(proc_tree.CallCancelled):
+        _in_call(workers[1], proc_tree.popen, ["codex", "exec", "y"])
+
+
+def test_every_watched_tool_call_can_be_cancelled():
+    """A watched run used to go through a bare asyncio.to_thread, so cancelling the tool call
+    left its agent running to the timeout. _run_with_progress is what makes it stoppable."""
+    tools = sorted(REPO.glob("*_tools.py"))
+    assert len(tools) >= 9
+    for path in tools:
+        src = path.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(src)):
+            if not (isinstance(node, ast.Call) and "to_thread" in ast.unparse(node.func)):
+                continue
+            assert "watched" not in ast.unparse(node), f"{path.name}:{node.lineno}"

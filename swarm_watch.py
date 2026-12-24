@@ -27,6 +27,7 @@ import threading
 import time
 import uuid
 import webbrowser
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 
@@ -39,6 +40,7 @@ from server import (
     _env_truthy,
     _watch_authorized,
 )
+from watch_server import _ended_early, _same_start, _watch_same_origin
 
 _MAIN = "main"
 _RUNS: dict[str, dict] = {}  # run id -> that swarm's state, oldest first
@@ -67,13 +69,29 @@ class Card(int):
     and the swarm runs its workers under them. A runner uses it as the plain int it is,
     and hands it back to worker_update / _append / _finish from any thread, a CLI's
     stdout reader included (which no contextvar would reach).
+
+    `call` is the worker's own proc_tree.Call, which its Stop button ends; `run` the id of
+    its swarm; `show`, if given, turns its answer into the text the windows display.
     """
 
     worker: dict
+    call: proc_tree.Call
+    run: str
+    show: Optional[Callable[[int, str], str]]
 
-    def __new__(cls, index: int, worker: dict) -> "Card":
+    def __new__(
+        cls,
+        index: int,
+        worker: dict,
+        call: Optional[proc_tree.Call] = None,
+        run: str = _MAIN,
+        show: Optional[Callable[[int, str], str]] = None,
+    ) -> "Card":
         card = super().__new__(cls, index)
         card.worker = worker
+        card.call = call or proc_tree.Call()
+        card.run = run
+        card.show = show
         return card
 
 
@@ -95,6 +113,7 @@ def init(
     timeout: float = 0.0,
     backends: Optional[list[str]] = None,
     models: Optional[list[str]] = None,
+    show: Optional[Callable[[int, str], str]] = None,
 ) -> tuple[str, list[Card]]:
     """Seed a swarm's dashboard state and return (run id, one Card per worker): run the
     workers under the Cards, open_window(run id), and end(run id) when they are done.
@@ -104,7 +123,10 @@ def init(
     when omitted). `timeout` is the per-worker timeout_s, used to draw each row's time
     progress bar. `backends` (optional) is the per-worker backend name shown as a small
     row badge, and `models` (optional) the per-worker model shown as a chip on the row.
+    `show(index, answer)` (optional) is applied to each finished answer for display only.
     """
+    parent = proc_tree.CURRENT_CALL.get()
+    calls = [proc_tree.Call(parent) for _ in labels]
     workers = [
         {
             "index": i,
@@ -138,9 +160,11 @@ def init(
             "ended_at": 0.0,
             "last_poll": last_poll,
             "window": _WINDOW_AT,
+            "scores": None,  # a jury's score table (see set_scores)
             "workers": workers,
+            "calls": calls,  # not JSON: _snapshot leaves it out
         }
-    return rid, [Card(i, w) for i, w in enumerate(workers)]
+    return rid, [Card(i, w, calls[i], rid, show) for i, w in enumerate(workers)]
 
 
 def end(run: str) -> None:
@@ -149,6 +173,37 @@ def end(run: str) -> None:
         st = _RUNS.get(run)
         if st is not None:
             st["ended"], st["ended_at"] = True, time.time()
+
+
+def set_scores(run: str, scores: Optional[dict]) -> None:
+    """Show a jury's score table (swarm_presets.scoreboard) on `run`'s dashboard."""
+    with _LOCK:
+        st = _RUNS.get(run)
+        if st is not None:
+            st["scores"] = scores
+
+
+def stop_workers(run: str, started: str, index: Optional[int] = None) -> bool:
+    """Stop one worker of `run`, or with no `index` every one that has not finished. False
+    if there is nothing to stop, or `run` is no longer the swarm that began at `started`.
+
+    A working one is ended by killing its agent; its runner then reports it through
+    worker_finish. A queued one never starts (see swarm._run_card)."""
+    with _LOCK:
+        st = _RUNS.get(run)
+        if st is None or not _same_start(started, st["started"]):
+            return False
+        calls = []
+        for w, call in zip(st["workers"], st["calls"], strict=True):
+            if index not in (None, w["index"]) or w["status"] not in ("queued", "working"):
+                continue
+            call.stopped = True
+            if w["status"] == "queued":
+                w["status"], w["answer"] = "stopped", "You stopped this worker before it began."
+            calls.append(call)
+    for call in calls:
+        proc_tree.stop_call(call)
+    return bool(calls)
 
 
 def _run_locked(run: Optional[str]) -> Optional[dict]:
@@ -184,6 +239,15 @@ def worker_append(index: int, events: list[dict]) -> None:
 
 
 def worker_finish(index: int, status: str, answer: str, elapsed: float, image: str = "") -> None:
+    if isinstance(index, Card):
+        early = _ended_early(index.call, "worker") if status == "error" else None
+        if early:
+            status, answer = "stopped", early
+        elif status == "done" and index.show is not None:
+            try:
+                answer = index.show(index, answer)
+            except Exception:  # noqa: BLE001 - only the display; the raw answer will do
+                pass
     with _LOCK:
         w = _worker_locked(index)
         if w is None:
@@ -197,7 +261,9 @@ def worker_finish(index: int, status: str, answer: str, elapsed: float, image: s
 
 def _snapshot(run: Optional[str] = None) -> dict:
     with _LOCK:
-        return json.loads(json.dumps(_run_locked(run) or _IDLE))  # cheap deep copy
+        st = _run_locked(run) or _IDLE
+        # a cheap deep copy
+        return json.loads(json.dumps({k: v for k, v in st.items() if k != "calls"}))
 
 
 def _mark_poll(run: str) -> None:
@@ -283,6 +349,29 @@ def ensure_server() -> int:
                     self.end_headers()
             else:
                 self._send(_HTML.encode("utf-8"), "text/html; charset=utf-8")
+
+        def do_POST(self):  # noqa: N802
+            # The one request that changes anything: /stop, for one worker or for all.
+            from urllib.parse import parse_qs, urlparse
+
+            url = urlparse(self.path)
+            q = parse_qs(url.query)
+            if not (
+                _watch_authorized(self.headers.get("Host"), self.path)
+                and _watch_same_origin(self.headers)
+            ):
+                code = 403
+            elif url.path != "/stop":
+                code = 404
+            else:
+                try:
+                    idx = int(q["i"][0]) if "i" in q else None
+                    ok = stop_workers(q.get("run", [""])[0], q.get("started", [""])[0], idx)
+                except ValueError:
+                    ok = False
+                code = 204 if ok else 409
+            self.send_response(code)
+            self.end_headers()
 
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _H)
     port = httpd.server_address[1]
@@ -475,60 +564,80 @@ _HTML = (
     + watch_ui.BASE_CSS
     + r"""
 body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
-header{flex:none;padding:12px 12px 11px;background:rgba(10,12,17,.84);border-bottom:1px solid var(--bd2)}
+header{flex:none;padding:12px 12px 11px;background:var(--glass);border-bottom:1px solid var(--bd2)}
 .hrow{display:flex;align-items:center;gap:10px}
-.logo{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#062011;background:linear-gradient(135deg,var(--green),var(--cyan));box-shadow:0 4px 16px rgba(63,223,127,.28)}
+.logo{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:var(--onacc);background:linear-gradient(135deg,var(--green),var(--cyan));box-shadow:0 4px 16px rgb(var(--g)/.28)}
 .logo svg{width:15px;height:15px}
 .name{font-weight:650;font-size:14px}
 .subt{font-size:11.5px;color:var(--tx3)}
-.clock{margin-left:auto;display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;color:var(--tx2);font-variant-numeric:tabular-nums;background:var(--s2);border:1px solid var(--bd);border-radius:999px;padding:4px 11px 4px 9px;transition:all .3s}
+.hrow .stop{margin-left:auto}.stop[hidden]+.clock{margin-left:auto}
+.clock{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;color:var(--tx2);font-variant-numeric:tabular-nums;background:var(--s2);border:1px solid var(--bd);border-radius:999px;padding:4px 11px 4px 9px;transition:all .3s}
 .clock svg{width:13px;height:13px}
-.clock.fin{color:#c3f3f9;background:rgba(92,214,230,.09);border-color:rgba(92,214,230,.32)}
-.clock.fin.bad{color:#ffc9c9;background:rgba(255,107,107,.1);border-color:rgba(255,107,107,.34)}
-.clock.lost{color:#ffe2ab;background:rgba(245,185,74,.1);border-color:rgba(245,185,74,.34)}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:11px}
+.clock.fin{color:var(--ctx);background:rgb(var(--c)/.09);border-color:rgb(var(--c)/.32)}
+.clock.fin.bad{color:var(--rtx);background:rgb(var(--r)/.1);border-color:rgb(var(--r)/.34)}
+.clock.fin.cut,.clock.lost{color:var(--atx);background:rgb(var(--a)/.1);border-color:rgb(var(--a)/.34)}
+.stats{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;margin-top:11px}
 .stat{display:flex;align-items:baseline;gap:6px;background:var(--s1);border:1px solid var(--bd2);border-radius:9px;padding:4px 9px;transition:border-color .3s}
-.stat b{font-size:15px;line-height:1.3;font-weight:700;font-variant-numeric:tabular-nums;color:#3a414f;transition:color .3s}
+.stat b{font-size:15px;line-height:1.3;font-weight:700;font-variant-numeric:tabular-nums;color:var(--off);transition:color .3s}
 .stat span{font-size:10.5px;color:var(--tx3)}
-.stat.on.run{border-color:rgba(63,223,127,.28)}.stat.on.run b{color:var(--green)}
+.stat.on.run{border-color:rgb(var(--g)/.28)}.stat.on.run b{color:var(--green)}
 .stat.on.q b{color:var(--tx)}
-.stat.on.ok{border-color:rgba(92,214,230,.26)}.stat.on.ok b{color:var(--cyan)}
-.stat.on.err{border-color:rgba(255,107,107,.3)}.stat.on.err b{color:var(--red)}
+.stat.on.ok{border-color:rgb(var(--c)/.26)}.stat.on.ok b{color:var(--cyan)}
+.stat.on.cut{border-color:rgb(var(--a)/.3)}.stat.on.cut b{color:var(--amber)}
+.stat.on.err{border-color:rgb(var(--r)/.3)}.stat.on.err b{color:var(--red)}
 .seg{display:flex;height:4px;border-radius:4px;background:var(--s3);overflow:hidden;margin-top:10px}
 .seg i{display:block;height:100%;width:0;transition:width .6s cubic-bezier(.2,.7,.2,1)}
-#gdone{background:linear-gradient(90deg,var(--green),var(--cyan))}#gerr{background:var(--red)}
+#gdone{background:linear-gradient(90deg,var(--green),var(--cyan))}#gerr{background:var(--red)}#gcut{background:var(--amber)}
 .list{flex:1;overflow:auto;padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px}
 .card{position:relative;flex:none;background:var(--s1);border:1px solid var(--bd);border-radius:12px;padding:10px 12px 11px;cursor:pointer;user-select:none;transition:border-color .15s,background .15s,box-shadow .15s;animation:rise .35s ease both}
-.card:hover{background:var(--s2);border-color:#313949}
-.card.sel{border-color:rgba(92,214,230,.6);box-shadow:0 0 0 3px rgba(92,214,230,.13)}
-.card.error{border-color:rgba(255,107,107,.3)}
+.card:hover{background:var(--s2);border-color:var(--bdh)}
+.card:focus-within{border-color:rgb(var(--c)/.7);box-shadow:0 0 0 3px rgb(var(--c)/.16)}.card .open:focus-visible{outline:none}
+.card.error{border-color:rgb(var(--r)/.3)}
 .c1{display:flex;gap:10px;align-items:flex-start}
-.prompt{flex:1;min-width:0;font-weight:600;font-size:12.5px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word;margin-top:1px}
-.card.done .prompt,.card.error .prompt{color:var(--tx2)}
+.open{flex:1;min-width:0;margin:1px 0 0;padding:0;border:0;background:none;text-align:left;cursor:pointer}
+.prompt{font-weight:600;font-size:12.5px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.card.done .prompt,.card.error .prompt,.card.stopped .prompt{color:var(--tx2)}
+.card .stop{padding:5px 6px;margin:-1px -2px 0 -4px}.card .stop.armed,.card .stop:disabled{padding:5px 9px}
 .stc{flex:none;display:flex;align-items:center;gap:5px;font-weight:600;font-size:11px;line-height:1;padding:4px 8px;border-radius:999px;background:var(--s2);border:1px solid var(--bd);color:var(--tx3);font-variant-numeric:tabular-nums;white-space:nowrap}
 .stc svg{width:11px;height:11px;animation:pop .4s ease}.stc .ring{width:9px;height:9px;border-width:1.6px}
-.working .stc{color:#c3f7d8;background:rgba(63,223,127,.09);border-color:rgba(63,223,127,.3)}
-.done .stc{color:#c3f3f9;background:rgba(92,214,230,.08);border-color:rgba(92,214,230,.28)}
-.error .stc{color:#ffc9c9;background:rgba(255,107,107,.1);border-color:rgba(255,107,107,.32)}
+.working .stc{color:var(--gtx);background:rgb(var(--g)/.09);border-color:rgb(var(--g)/.3)}
+.done .stc{color:var(--ctx);background:rgb(var(--c)/.08);border-color:rgb(var(--c)/.28)}
+.stopped .stc{color:var(--atx);background:rgb(var(--a)/.1);border-color:rgb(var(--a)/.32)}
+.error .stc{color:var(--rtx);background:rgb(var(--r)/.1);border-color:rgb(var(--r)/.32)}
 .c2{display:flex;align-items:center;gap:7px;margin:7px 0 0 36px;min-width:0;font-size:11.5px;color:var(--tx3)}
 .last{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .last.narration{color:var(--tx2)}
 .last.command{font:11px var(--mono);color:var(--tx)}.last.command b{color:var(--green);margin-right:6px}
-.last.done{color:#a7e9f2}.last.error{color:#ffb8b8}
-.cnt{flex:none;font-size:10.5px;font-variant-numeric:tabular-nums}
+.last.error{color:var(--rtx)}.last.stopped{color:var(--atx)}
+.done .c2,.error .c2,.stopped .c2{flex-wrap:wrap}
+.last.done,.last.error.end,.last.stopped{order:3;flex-basis:100%;white-space:normal;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.45}
+.last.error.end{-webkit-line-clamp:5}.last.done{color:var(--tx2)}
+.cnt{flex:none;margin-left:auto;font-size:10.5px;font-variant-numeric:tabular-nums}
 .bar{height:3px;border-radius:3px;background:var(--s3);margin:9px 0 0 36px;overflow:hidden}
 .bar i{display:block;height:100%;width:0;border-radius:3px;transition:width .5s linear}
-.bar i.working{background:linear-gradient(90deg,rgba(63,223,127,.45),var(--green));background-size:200% 100%;animation:flow 1.2s linear infinite}
-.bar i.working.warn{background:linear-gradient(90deg,rgba(245,185,74,.45),var(--amber));background-size:200% 100%}
-.bar i.done{background:var(--cyan)}.bar i.error{background:var(--red)}
+.bar i.working{background:linear-gradient(90deg,rgb(var(--g)/.45),var(--green));background-size:200% 100%;animation:flow 1.2s linear infinite}
+.bar i.working.warn{background:linear-gradient(90deg,rgb(var(--a)/.45),var(--amber));background-size:200% 100%}
+.bar i.done{background:var(--cyan)}.bar i.error{background:var(--red)}.bar i.stopped{background:var(--amber)}
 @keyframes flow{from{background-position:200% 0}to{background-position:0 0}}
-.foot{flex:none;display:flex;justify-content:center;align-items:center;gap:6px;padding:7px 11px;border-top:1px solid var(--bd2);color:var(--tx3);font-size:11px;background:rgba(10,12,17,.84)}
+.foot{flex:none;display:flex;justify-content:center;align-items:center;gap:6px;padding:7px 11px;border-top:1px solid var(--bd2);color:var(--tx3);font-size:11px;background:var(--glass)}
 .foot .sep{margin:0 4px;opacity:.5}
+.scores{flex:none;max-height:46vh;overflow:auto;padding:10px 12px 11px;border-top:1px solid var(--bd);background:var(--s1)}
+.sch{display:flex;align-items:baseline;gap:8px;margin-bottom:6px}.sch h2{font:650 12.5px/1.4 var(--sans);margin:0}.sch span{font-size:11px;color:var(--tx3)}
+.scores table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+.scores th,.scores td{padding:5px 6px;text-align:right;border-top:1px solid var(--bd2);white-space:nowrap}
+.scores th:first-child{text-align:left;white-space:normal;padding-left:0;font-weight:500;color:var(--tx2);overflow-wrap:break-word;min-width:88px;position:sticky;left:0;background:var(--s1)}
+.scores thead th{border-top:0;font-size:10.5px;font-weight:600;color:var(--tx3);vertical-align:bottom}.scores th .av{width:20px;height:20px;border-radius:6px;margin-left:auto;box-shadow:none}
+.scores .role{max-width:60px;margin:3px 0 0 auto;overflow:hidden;text-overflow:ellipsis}.scores .many .role{max-width:34px}.scores .many th,.scores .many td{padding-left:3px;padding-right:3px}
+.scores .mean{font-weight:650;color:var(--tx)}.scores td{color:var(--tx2)}
+.scores tfoot th,.scores tfoot td{border-top:1px solid var(--bdh);font-weight:650;color:var(--tx)}
+.scores .far{color:var(--atx);font-weight:650}.scores .far svg{display:inline-block;width:11px;height:11px;margin-right:3px;vertical-align:-1px;color:var(--amber)}
+.scores p{margin:8px 0 0;font-size:11.5px;color:var(--tx2)}
 </style></head><body>
 <header>
  <div class="hrow">
   <div class="logo"><svg viewBox="0 0 16 16"><g fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1.5"/><rect x="9" y="2" width="5" height="5" rx="1.5"/><rect x="2" y="9" width="5" height="5" rx="1.5"/><rect x="9" y="9" width="5" height="5" rx="1.5" opacity=".55"/></g></svg></div>
   <div><div class="name">Agent Swarm</div><div class="subt" id="subt">connecting…</div></div>
+  <button type="button" class="stop" id="stop" hidden></button>
   <div class="clock" id="clockw"><span id="clockic"></span><span id="clock">0s</span></div>
  </div>
  <div class="stats">
@@ -536,31 +645,41 @@ header{flex:none;padding:12px 12px 11px;background:rgba(10,12,17,.84);border-bot
   <div class="stat q" id="n_queued"><b>0</b><span>queued</span></div>
   <div class="stat ok" id="n_done"><b>0</b><span>done</span></div>
   <div class="stat err" id="n_error"><b>0</b><span>failed</span></div>
+  <div class="stat cut" id="n_stopped" hidden><b>0</b><span>stopped</span></div>
  </div>
- <div class="seg" id="seg"><i id="gdone"></i><i id="gerr"></i></div>
+ <div class="seg" id="seg"><i id="gdone"></i><i id="gerr"></i><i id="gcut"></i></div>
 </header>
-<div class="list" id="grid"></div>
+<div class="sr" id="live" role="status"></div>
+<main class="list" id="grid"></main>
+<section class="scores" id="scores" aria-label="Jury scores" tabindex="0" hidden></section>
 <div class="foot"><kbd>↑</kbd><kbd>↓</kbd> select<span class="sep">·</span><kbd>↵</kbd> open<span class="sep">·</span>or click a card for its full log</div>
 <script>"""
     + watch_ui.BASE_JS
+    + watch_ui.STOP_JS
     + r"""
 const RUN=encodeURIComponent(Q.get("run")||"main");
-let started=null,sel=-1,nWork=0,timeout=0,statuses={},fails=0;
+let started=null,nWork=0,timeout=0,statuses={},fails=0,scoresKey="";
 function openWorker(i){fetch("/open?run="+RUN+"&i="+i+"&k="+K,{cache:"no-store"}).catch(()=>{});}
+const stopUrl=i=>()=>"/stop?run="+RUN+(i==null?"":"&i="+i)+"&started="+started+"&k="+K;
+stopButton($("stop"),"Stop all","Stop every agent that has not finished",stopUrl(null));
 function now(){return Date.now()/1000;}
+const ends=st=>st==="done"||st==="error"||st==="stopped";
 // A working worker's clock runs locally from its start time, so it moves between
 // the (coarse) moments its backend reports progress.
 function elapsedOf(w){return w.status==="working"&&w.started?Math.max(w.elapsed||0,now()-w.started):(w.elapsed||0);}
-function applySel(){for(let i=0;i<nWork;i++){const p=$("p"+i);if(p)p.classList.toggle("sel",i===sel);}}
 function setHtml(node,key,html){if(node.dataset.k!==key){node.dataset.k=key;node.innerHTML=html;}}
 function build(ws){
  const g=$("grid");g.innerHTML="";statuses={};
  ws.forEach(w=>{
-  const c=el("div","card "+w.status);c.id="p"+w.index;c.style.animationDelay=(w.index*45)+"ms";
-  c.title="Open this agent's full log";c.onclick=()=>openWorker(w.index);
-  const r1=el("div","c1"),pr=el("div","prompt",w.label||("Worker "+w.index));pr.title=w.label||"";
+  const c=el("div","card "+w.status),name=w.label||("Worker "+w.index);c.id="p"+w.index;c.style.animationDelay=(w.index*45)+"ms";
+  // The whole card opens the worker's window. The button in it is what a keyboard or a
+  // screen reader uses; its click reaches the card like any other.
+  c.onclick=()=>openWorker(w.index);
+  const r1=el("div","c1"),op=el("button","open");op.type="button";op.title="Open this agent's full log";
+  op.setAttribute("aria-describedby","st"+w.index+" sub"+w.index);op.appendChild(el("span","prompt",name));
   const st=el("div","stc");st.id="st"+w.index;
-  r1.append(avatar(w.backend||"agy"),pr,st);
+  const sb=stopButton(el("button","stop"),"","Stop this agent",stopUrl(w.index));sb.id="sb"+w.index;
+  r1.append(avatar(w.backend||"agy"),op,st,sb);
   const r2=el("div","c2");
   if(w.model){const md=el("span","mdl",w.model);md.title="Model: "+w.model;r2.appendChild(md);}
   if(w.repo){const rp=el("span","repo",w.repo);rp.title=w.repo;r2.appendChild(rp);}
@@ -570,18 +689,22 @@ function build(ws){
   const bar=el("div","bar"),fill=el("i");fill.id="rf"+w.index;bar.appendChild(fill);
   c.append(r1,r2,bar);g.appendChild(c);statuses[w.index]=w.status;
  });
- if(sel>=ws.length)sel=ws.length-1;
- applySel();
 }
 document.addEventListener("keydown",e=>{
- if(!nWork)return;
- if(e.key==="ArrowDown"||e.key==="ArrowUp"){
-  e.preventDefault();
-  sel=(sel<0)?0:sel+(e.key==="ArrowDown"?1:-1);
-  if(sel<0)sel=0;if(sel>=nWork)sel=nWork-1;
-  applySel();const c=$("p"+sel);if(c)c.scrollIntoView({block:"nearest"});
- }else if(e.key==="Enter"&&sel>=0){openWorker(sel);}
+ if(!nWork||(e.key!=="ArrowDown"&&e.key!=="ArrowUp"))return;
+ e.preventDefault();
+ const cards=[...document.querySelectorAll(".card")],at=cards.indexOf(document.activeElement.closest(".card"));
+ const to=at<0?0:Math.max(0,Math.min(cards.length-1,at+(e.key==="ArrowDown"?1:-1)));
+ cards[to].querySelector(".open").focus();cards[to].scrollIntoView({block:"nearest"});
 });
+// The start of a Markdown answer as plain text: its first line that says something, which a
+// heading, a rule or a code fence does not.
+function firstWords(md){
+ const L=String(md||"").split("\n").map(l=>l.trim()).filter(l=>l&&!/^(`{3,}|~{3,}|[-*_](\s*[-*_]){2,}$|\|?[\s:|-]+\|?$)/.test(l));
+ const body=L.filter(l=>!/^(#{1,6}\s|\|)/.test(l));
+ return (body.length?body:L).slice(0,3).join(" ").replace(/^(#{1,6}|>|[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/,"")
+  .replace(/\[([^\]]+)\]\([^)\s]+\)/g,"$1").replace(/(\*\*|__|~~|`)/g,"").replace(/^\|\s*|\s*\|$/g,"").replace(/\s*\|\s*/g," · ").slice(0,400);
+}
 // The step a card shows: the newest one, unless it is a bare "done" that only
 // closes the command before it (that command is the more useful line to show).
 function latestStep(evs){
@@ -594,13 +717,15 @@ function latestStep(evs){
 }
 function paintWorker(w){
  const c=$("p"+w.index);if(!c)return;
- if(statuses[w.index]!==w.status){statuses[w.index]=w.status;c.className="card "+w.status;applySel();}
+ if(statuses[w.index]!==w.status){statuses[w.index]=w.status;c.className="card "+w.status;}
  const t=elapsedOf(w),budget=w.timeout||timeout;
  const st=$("st"+w.index);
- setHtml(st,w.status,({working:RING,done:IC.check,error:IC.x}[w.status]||IC.clock)+"<span></span>");
+ setHtml(st,w.status,({working:RING,done:IC.check,error:IC.x,stopped:SQUARE}[w.status]||IC.clock)+"<span></span>");
  st.lastChild.textContent=w.status==="queued"?"Queued":fmtS(t);
+ const sb=$("sb"+w.index);if(sb.hidden!==ends(w.status)){sb.hidden=ends(w.status);sb._rest();}
  let cls="",txt;
- if(w.status==="done"||w.status==="error"){cls=w.status;txt=(w.answer||"").split("\n")[0]||(w.status==="done"?"Done":"Failed");}
+ if(w.status==="done"){cls="done";txt=firstWords(w.answer)||"Done";}
+ else if(ends(w.status)){cls=w.status+" end";txt=(w.answer||"").trim()||"Failed";}
  else if(w.status==="working"){const e=latestStep(w.events);cls=e?e.kind:"narration";txt=e?e.text:"Starting…";}
  else txt="Waiting for a free slot…";
  const last=$("sub"+w.index);
@@ -612,29 +737,56 @@ function paintWorker(w){
  const steps=w.events.filter(e=>e.kind!=="result").length;
  $("cnt"+w.index).textContent=steps?steps+" step"+(steps===1?"":"s"):"";
  const rf=$("rf"+w.index);
+ // How much of its time budget the worker has used; it stays there once the worker ends.
  let frac=0;
- if(w.status==="done"||w.status==="error")frac=1;
- else if(w.status==="working")frac=budget>0?Math.min(t/budget,.98):0.06;
+ if(w.status==="working")frac=budget>0?Math.min(t/budget,.98):0.06;
+ else if(ends(w.status))frac=budget>0?Math.min(t/budget,1):0;
  rf.className=w.status+(w.status==="working"&&frac>.75?" warn":"");
  rf.style.width=(frac*100).toFixed(1)+"%";
- rf.parentNode.title=w.status==="working"&&budget>0?fmtS(t)+" of the "+fmtS(budget)+" time budget":"";
+ rf.parentNode.title=w.status!=="queued"&&budget>0?fmtS(t)+" of the "+fmtS(budget)+" time budget":"";
+}
+// A jury's scores so far, one column per juror: logo and role, since a jury may be all one backend.
+const num=x=>x==null?"–":Number.isInteger(x)?String(x):x.toFixed(1);
+function paintScores(d){
+ const key=d?JSON.stringify(d):"";if(key===scoresKey)return;scoresKey=key;
+ const box=$("scores");box.textContent="";box.hidden=!d;if(!d)return;
+ const h=el("div","sch"),t=el("table",d.of>4?"many":null),hd=el("tr"),far=d.rows.filter(r=>r.flag);
+ h.append(el("h2",null,"Jury scores"),el("span",null,d.lo+"–"+d.hi+" · "+d.jurors.length+" of "+d.of+" jurors scored"));
+ const spread=(v,flag)=>{const c=el("td",flag?"far":null);if(flag)c.innerHTML=IC.warn;c.appendChild(document.createTextNode(num(v)));return c;};
+ hd.appendChild(el("th",null,"Criterion"));
+ d.jurors.forEach(j=>{const c=el("th"),a=avatar(j.backend);c.title=j.role+" · "+j.backend;a.setAttribute("role","img");a.setAttribute("aria-label",j.backend);c.append(a,el("div","role",j.role.replace(/ juror$/i,"")));hd.appendChild(c);});
+ hd.append(el("th",null,"Mean"),el("th",null,"Spread"));
+ const head=el("thead"),body=el("tbody"),foot=el("tfoot");head.appendChild(hd);
+ d.rows.forEach(r=>{
+  const tr=el("tr"),l=el("th",null,r.label);l.scope="row";l.title="Weight "+Math.round(r.weight*100)+"%";tr.appendChild(l);
+  r.scores.forEach(x=>tr.appendChild(el("td",null,num(x))));
+  tr.append(el("td","mean",num(r.mean)),spread(r.spread,r.flag));body.appendChild(tr);
+ });
+ const tot=el("tr"),l=el("th",null,"Weighted total");l.scope="row";tot.appendChild(l);
+ d.jurors.forEach(j=>tot.appendChild(el("td",null,j.total.toFixed(1))));
+ tot.append(el("td",null,d.mean.toFixed(1)),spread(d.spread,false));foot.appendChild(tot);
+ t.append(head,body,foot);box.append(h,t);
+ if(far.length)box.appendChild(el("p",null,"The jurors are "+num(d.disagree_at)+" or more points apart on "+far.map(r=>r.label).join(", ")+". Read their reasons before trusting the mean."));
 }
 function header(s){
- const n={working:0,queued:0,done:0,error:0};
+ const n={working:0,queued:0,done:0,error:0,stopped:0};
  s.workers.forEach(w=>{if(w.status in n)n[w.status]++;});
  for(const k in n){const b=$("n_"+k);b.classList.toggle("on",n[k]>0);b.firstChild.textContent=n[k];}
  $("gdone").style.width=(nWork?n.done/nWork*100:0)+"%";
  $("gerr").style.width=(nWork?n.error/nWork*100:0)+"%";
- const fin=n.done+n.error,all=nWork>0&&fin===nWork;
+ $("gcut").style.width=(nWork?n.stopped/nWork*100:0)+"%";$("n_stopped").hidden=!n.stopped;
+ const fin=n.done+n.error+n.stopped,all=nWork>0&&fin===nWork,sb=$("stop");
+ if(sb.hidden!==(all||!nWork)){sb.hidden=all||!nWork;sb._rest();}
  // Once every worker has finished, the clock shows when the last one did.
  let t=started?now()-started:0;
  if(all){t=0;s.workers.forEach(w=>{if(w.started)t=Math.max(t,w.started+(w.elapsed||0)-started);});}
- $("clockw").className="clock"+(all?" fin"+(n.error?" bad":""):"");
- setHtml($("clockic"),all?(n.error?"x":"ok"):"clock",all?(n.error?IC.x:IC.check):IC.clock);
+ $("clockw").className="clock"+(all?" fin"+(n.error?" bad":n.stopped?" cut":""):"");
+ setHtml($("clockic"),all?(n.error?"x":n.stopped?"cut":"ok"):"clock",all?(n.error?IC.x:n.stopped?SQUARE:IC.check):IC.clock);
  $("clock").textContent=t>0?fmtS(t).replace(/\.\ds$/,"s"):"0s";
  const kinds=new Set(s.workers.map(w=>bkName(w.backend)));
  $("subt").textContent=nWork+" agent"+(nWork===1?"":"s")+" · "+kinds.size+" backend"+(kinds.size===1?"":"s")+(all?" · finished":"");
- document.title=(all?(n.error?"✗ ":"✓ "):"● ")+fin+"/"+nWork+" · Agent Swarm";
+ announce(fin?fin+" of "+nWork+" agents finished"+(n.error?", "+n.error+" failed":"")+(n.stopped?", "+n.stopped+" stopped":""):"");
+ document.title=(all?(n.error?"✗ ":n.stopped?"■ ":"✓ "):"● ")+fin+"/"+nWork+" · Agent Swarm";
 }
 async function tick(){
  let s=null;
@@ -649,6 +801,7 @@ async function tick(){
  fails=0;
  if(s.started!==started){started=s.started;nWork=s.workers.length;timeout=s.timeout||0;build(s.workers);}
  s.workers.forEach(paintWorker);
+ paintScores(s.scores);
  header(s);
  setTimeout(tick,400);
 }
@@ -666,17 +819,12 @@ _WORKER_HTML = watch_ui.page(
     r"""
 const IDX=parseInt(Q.get("i")||"0",10),RUN=encodeURIComponent(Q.get("run")||"main");
 let started=null,seen=0,fin=false,fails=0;
+initStop("Stop this agent",()=>"/stop?run="+RUN+"&i="+IDX+"&started="+started+"&k="+K);
 function rebuild(w,back){
  resetChat();seen=0;fin=false;
  if(!w){emptyState("Worker "+IDX+" is not part of the current swarm");return;}
  userBubble(w.prompt||w.label||"","Claude");
  newTrace(back==="codex");
-}
-function finish(w,back){
- fin=true;finishTrace(w.status);
- if(w.image)imageCard("/image?k="+K+"&p="+encodeURIComponent(w.image));
- const err=w.status==="error",meta=back+" · "+fmtS(w.elapsed);
- if(w.answer)botCard(w.answer,err?"Failed":"Answer",{copy:!err,err:err,meta:meta});
 }
 async function tick(){
  let s=null;
@@ -694,9 +842,9 @@ async function tick(){
   else{
    for(let i=seen;i<w.events.length;i++)addStep(w.events[i]);
    seen=w.events.length;
-   if(w.status==="queued")setState("queued");
-   else if(w.status==="working")setState("working",{start:w.started,timeout:w.timeout||s.timeout,elapsed:w.elapsed});
-   else{if(!fin)finish(w,back);setState(w.status,{elapsed:w.elapsed});}
+   if(w.status==="queued")setState("queued",{stop:true});
+   else if(w.status==="working")setState("working",{start:w.started,timeout:w.timeout||s.timeout,elapsed:w.elapsed,stop:true});
+   else{if(!fin){fin=true;showResult(w,back);}setState(w.status,{elapsed:w.elapsed});}
   }
  }
  setTimeout(tick,fin?1500:fails>=3?2000:400);

@@ -401,12 +401,44 @@ def _notify(on_progress: Optional[ProgressCallback], done: int, total: int) -> N
         pass
 
 
-def _submit_in_context(ex: ThreadPoolExecutor, fn: Callable, *args: Any):
-    """ex.submit(fn, *args) in a copy of the caller's context. Pool threads do not
+def _submit_in_context(ex: ThreadPoolExecutor, fn: Callable, index: int, *args: Any):
+    """ex.submit(fn, index, *args) in a copy of the caller's context. Pool threads do not
     inherit contextvars, and proc_tree.CURRENT_CALL (which lets a cancelled tool call
     find the agent processes it started) is one. Each submit takes its own copy: a
-    Context cannot be entered by two threads at once."""
-    return ex.submit(contextvars.copy_context().run, fn, *args)
+    Context cannot be entered by two threads at once. A watched worker (`index` is a
+    swarm_watch Card) runs under its own Call, so its window can stop it alone."""
+    context = contextvars.copy_context()
+    if hasattr(index, "call"):
+        context.run(proc_tree.CURRENT_CALL.set, index.call)
+        return ex.submit(context.run, _run_card, fn, index, *args)
+    return ex.submit(context.run, fn, index, *args)
+
+
+_STOPPED = "the user stopped this worker from the swarm window"
+
+
+def _run_card(fn: Callable, card: Any, *args: Any) -> WorkerResult:
+    """fn(card, *args), unless the user stops the worker: before it starts it never runs,
+    and one stopped at work reports that instead of the kill it died of."""
+    if card.call.stopped:
+        return WorkerResult(card, False, error=f"{_STOPPED} before it began")
+    result = fn(card, *args)
+    if card.call.stopped and not result.ok:
+        import server
+
+        result.error = f"{_STOPPED}. {server.STOPPED_ADVICE}"
+    return result
+
+
+@dataclass
+class DashboardView:
+    """What a caller that knows what its workers' answers mean adds to the dashboard.
+
+    `answer(index, text)` is a finished worker's answer as its window should show it, and
+    `scores(results)` the score table from the results so far (None: no table yet)."""
+
+    answer: Callable[[int, str], str]
+    scores: Callable[[list[Optional[WorkerResult]]], Optional[dict]]
 
 
 @contextlib.contextmanager
@@ -418,6 +450,7 @@ def _dashboard(
     timeout_s: float,
     backends: Optional[list[str]] = None,
     models: Optional[list[str]] = None,
+    view: Optional[DashboardView] = None,
 ) -> Iterator[Sequence[int]]:
     """The worker indices to run the swarm under. Watched, they are swarm_watch Cards,
     each tied to this swarm's own dashboard, which stays "running" until the block ends."""
@@ -426,14 +459,30 @@ def _dashboard(
         return
     import swarm_watch
 
+    show = {"show": view.answer} if view else {}
     run, cards = swarm_watch.init(
-        labels, repos, time.time(), prompts, timeout_s, backends=backends, models=models
+        labels, repos, time.time(), prompts, timeout_s, backends=backends, models=models, **show
     )
     try:
         swarm_watch.open_window(run)
         yield cards
+        if cards and all(card.call.stopped for card in cards):
+            stats.note_flag("cancelled")  # Stop all: the user's doing, not a failure
     finally:
         swarm_watch.end(run)
+
+
+def _show_scores(cards: Sequence, view: DashboardView, results: list) -> None:
+    """Put the score table so far on the dashboard. It is only a view of the results, so
+    an error in it costs the table, never the swarm."""
+    import swarm_watch
+
+    try:
+        swarm_watch.set_scores(cards[0].run, view.scores(results))
+    except Exception:  # noqa: BLE001
+        import server
+
+        server.log.debug("the score table could not be drawn", exc_info=True)
 
 
 def _normalize_workspaces(n: int, workspaces: Union[None, str, list]) -> list[str]:
@@ -1712,6 +1761,7 @@ def swarm_agents(
     watch: bool = False,
     labels: Optional[list[str]] = None,
     on_progress: Optional[ProgressCallback] = None,
+    view: Optional[DashboardView] = None,
 ) -> list[WorkerResult]:
     """Run a heterogeneous swarm: each task dispatches to its named backend's worker,
     all concurrently in one pool (and, with watch, one shared dashboard).
@@ -1722,6 +1772,8 @@ def swarm_agents(
 
     `on_progress(done, total)` is called from this thread: once with done=0 when the
     tasks are validated, then after each finished worker (failed ones count).
+
+    `view` changes only what a watched swarm's windows show (see DashboardView).
     """
     norm = _normalize_tasks(tasks)
     n = len(norm)
@@ -1787,6 +1839,7 @@ def swarm_agents(
         timeout_s,
         backends=backends,
         models=_watch_models(norm) if watch else None,
+        view=view,
     ) as cards:
         _notify(on_progress, 0, n)
         with ThreadPoolExecutor(max_workers=max(1, max_concurrency)) as ex:
@@ -1795,6 +1848,8 @@ def swarm_agents(
                 r = fut.result()
                 r.backend = backends[r.index]  # authoritative, even if a runner left it blank
                 results[r.index] = r
+                if watch and view is not None:
+                    _show_scores(cards, view, results)
                 _notify(on_progress, done, n)
     return [r for r in results if r is not None]
 

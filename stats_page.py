@@ -30,9 +30,8 @@ __BASE_CSS__
 .seg button{appearance:none;border:0;background:transparent;cursor:pointer;font:600 12px/1 var(--sans);color:var(--tx2);padding:7px 13px;border-radius:7px}
 .seg button:hover{color:var(--tx);background:var(--s2)}
 .seg button[aria-pressed=true]{background:var(--s3);color:var(--tx);box-shadow:inset 0 0 0 1px var(--bd)}
-.seg button:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
-.note{display:flex;gap:8px;align-items:center;margin:0 0 12px;padding:9px 12px;border-radius:10px;color:#f8d48f;background:rgba(245,185,74,.08);border:1px solid rgba(245,185,74,.25);font-size:12.5px}
-.card{background:linear-gradient(180deg,var(--s1),#0d1016);border:1px solid var(--bd2);border-radius:14px;padding:15px 16px;min-width:0}
+.note{display:flex;gap:8px;align-items:center;margin:0 0 12px;padding:9px 12px;border-radius:10px;color:var(--atx);background:rgb(var(--a)/.08);border:1px solid rgb(var(--a)/.25);font-size:12.5px}
+.card{background:var(--s1);border:1px solid var(--bd2);border-radius:14px;padding:15px 16px;min-width:0}
 .hd{display:flex;align-items:baseline;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .hd h2{font:600 13.5px/1.3 var(--sans);margin:0}
 .hd .aside{color:var(--tx3);font-size:12px}
@@ -44,13 +43,13 @@ __BASE_CSS__
 .kpi .val.bad{color:var(--red)}
 .kpi .foot{color:var(--tx2);font-size:12px;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chartbox{position:relative}
-.chart .gl{stroke:#1d222d;stroke-width:1}
+.chart .gl{stroke:var(--bd2);stroke-width:1}
 .chart .ax{fill:var(--tx3);font:10.5px var(--sans)}
 .chart .ok{fill:var(--cyan)}
 .chart .er{fill:var(--red)}
 .chart .hit{fill:transparent}
-.chart .col:hover .hit{fill:rgba(255,255,255,.035)}
-.tip{position:absolute;pointer-events:none;background:var(--s3);border:1px solid var(--bd);border-radius:9px;padding:7px 10px;font-size:12px;white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.45);transform:translate(-50%,-100%);margin-top:-8px}
+.chart .col:hover .hit{fill:var(--zebra)}
+.tip{position:absolute;pointer-events:none;background:var(--s3);border:1px solid var(--bd);border-radius:9px;padding:7px 10px;font-size:12px;white-space:nowrap;box-shadow:0 8px 24px var(--sh2);transform:translate(-50%,-100%);margin-top:-8px}
 .tip b{display:block;font-weight:600;margin-bottom:2px}
 .tip span{color:var(--tx2)}
 .mt{margin-top:12px}
@@ -65,7 +64,7 @@ th.n,td.n{text-align:right}
 .rate .pc{width:38px;text-align:right;color:var(--tx2)}
 .meter{flex:1;height:6px;border-radius:4px;background:var(--s3);overflow:hidden;display:flex}
 .meter b{display:block;height:100%}
-.pill{display:inline-block;font:600 11px/1.7 var(--sans);padding:0 7px;border-radius:6px;color:#ffb4b4;background:rgba(255,107,107,.09);border:1px solid rgba(255,107,107,.24)}
+.pill{display:inline-block;font:600 11px/1.7 var(--sans);padding:0 7px;border-radius:6px;color:var(--rtx);background:rgb(var(--r)/.09);border:1px solid rgb(var(--r)/.24)}
 .mut{color:var(--tx3)}
 .small{font-size:11.5px}
 .empty{color:var(--tx3);padding:22px 6px;text-align:center}
@@ -78,7 +77,7 @@ th.n,td.n{text-align:right}
 .path{display:flex;align-items:center;gap:6px;margin-top:5px;min-width:0}
 .path code{font:500 11px/1.7 var(--mono);color:var(--tx2);background:var(--s2);border:1px solid var(--bd2);border-radius:6px;padding:0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .cp{appearance:none;cursor:pointer;font:600 11px/1.6 var(--sans);color:var(--tx2);background:transparent;border:1px solid var(--bd);border-radius:6px;padding:0 7px}
-.cp:hover{color:var(--tx)}.cp.ok{color:var(--green);border-color:rgba(63,223,127,.35)}
+.cp:hover{color:var(--tx)}.cp.ok{color:var(--green);border-color:rgb(var(--g)/.35)}
 .qf{margin-top:14px}.qf:first-child{margin-top:0}
 .qf .fam{font-weight:600;margin-bottom:6px}
 .ql{display:grid;grid-template-columns:minmax(70px,auto) 1fr 44px;gap:10px;align-items:center;font-size:12.5px;margin-top:6px}

@@ -6,7 +6,6 @@ server.mcp when server imports it, and reaches server's shared helpers as
 tools out when its own host is Claude Code (see server._claude_hidden_in_claude_code).
 """
 
-import asyncio
 import time
 from typing import Optional
 
@@ -73,8 +72,12 @@ async def claude_ask(
     model = claude_bridge.validate_model(model)
     effort = claude_bridge.validate_effort(effort)
     if watch:
-        return await asyncio.to_thread(
-            _run_claude_watched, prompt, ws, sandbox, model, False, timeout_s, effort
+        return await server._run_with_progress(
+            _run_claude_watched,
+            (prompt, ws, sandbox, model, False, timeout_s, effort),
+            ctx,
+            timeout_s,
+            label="claude",
         )
     return await server._run_with_progress(
         claude_bridge.run_claude,
@@ -121,8 +124,12 @@ async def claude_continue(
     claude_bridge.validate_sandbox(sandbox)
     effort = claude_bridge.validate_effort(effort)
     if watch:
-        return await asyncio.to_thread(
-            _run_claude_watched, prompt, ws, sandbox, None, True, timeout_s, effort
+        return await server._run_with_progress(
+            _run_claude_watched,
+            (prompt, ws, sandbox, None, True, timeout_s, effort),
+            ctx,
+            timeout_s,
+            label="claude",
         )
     return await server._run_with_progress(
         claude_bridge.run_claude,

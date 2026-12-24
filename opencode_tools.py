@@ -10,7 +10,6 @@ Import server, not this module: server resolves every name in __all__ as
 `server.<name>`, so callers written against server keep working.
 """
 
-import asyncio
 import time
 from typing import Optional
 
@@ -199,8 +198,12 @@ async def opencode_ask(
     opencode_bridge.validate_sandbox(sandbox)  # fail fast — a bad mode must not run wide open
     model = opencode_bridge.validate_model(model)  # fail fast on a typo (opencode models)
     if watch:
-        return await asyncio.to_thread(
-            _run_opencode_watched, prompt, ws, sandbox, model, False, timeout_s
+        return await server._run_with_progress(
+            _run_opencode_watched,
+            (prompt, ws, sandbox, model, False, timeout_s),
+            ctx,
+            timeout_s,
+            label="opencode",
         )
     return await server._run_with_progress(
         opencode_bridge.run_opencode,
@@ -245,8 +248,12 @@ async def opencode_continue(
     ws = opencode_bridge.normalize_workspace(workspace)
     opencode_bridge.validate_sandbox(sandbox)
     if watch:
-        return await asyncio.to_thread(
-            _run_opencode_watched, prompt, ws, sandbox, None, True, timeout_s
+        return await server._run_with_progress(
+            _run_opencode_watched,
+            (prompt, ws, sandbox, None, True, timeout_s),
+            ctx,
+            timeout_s,
+            label="opencode",
         )
     return await server._run_with_progress(
         opencode_bridge.run_opencode,

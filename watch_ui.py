@@ -71,22 +71,46 @@ def _logo_uris() -> str:
     )
 
 
+# Two themes, picked by the system setting. Every colour that differs is a variable here;
+# --g/--c/--r/--a are the accents as bare RGB, for tints: rgb(var(--g)/.1). Text colours
+# (--tx3 is the faintest) reach 4.5:1 on every surface they are used on, in both themes.
+# The avatar tiles stay dark in both: the one-colour logos on them are white.
 BASE_CSS = r"""
-:root{
- --bg:#0a0c11;--s1:#10131a;--s2:#151922;--s3:#1c212c;--bd:#232936;--bd2:#1a1e28;
- --tx:#e7eaf0;--tx2:#a6aebb;--tx3:#687182;
+:root{color-scheme:dark;
+ --bg:#0a0c11;--s1:#10131a;--s2:#151922;--s3:#1c212c;--bd:#232936;--bd2:#1a1e28;--bdh:#3a4252;
+ --tx:#e7eaf0;--tx2:#a6aebb;--tx3:#808a9c;--hi:#fff;--off:#3a414f;
  --green:#3fdf7f;--cyan:#5cd6e6;--red:#ff6b6b;--amber:#f5b94a;
+ --g:63 223 127;--c:92 214 230;--r:255 107 107;--a:245 185 74;
+ --gtx:#c3f7d8;--ctx:#c3f3f9;--rtx:#ffbdbd;--atx:#ffe2ab;--onacc:#062011;
+ --glass:rgba(10,12,17,.84);--code:#07090d;--codeh:#0d1017;--codetx:#e4ece6;
+ --ic:#1a1f2a;--icbd:#262c39;--ictx:#a8ebbc;--zebra:rgba(255,255,255,.018);--thumb:#262c38;
+ --bub1:#16291f;--bub2:#112119;--bubtx:#e8f6ee;--err1:#1b1215;--err2:#140e11;
+ --sh1:rgba(0,0,0,.25);--sh2:rgba(0,0,0,.42);
  --sans:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Inter",Roboto,"Helvetica Neue",Arial,sans-serif;
  --mono:"Cascadia Code","Cascadia Mono",ui-monospace,SFMono-Regular,Consolas,"DejaVu Sans Mono",monospace;
 }
+@media (prefers-color-scheme:light){:root{color-scheme:light;
+ --bg:#f4f6f9;--s1:#fff;--s2:#f1f4f8;--s3:#e4e8ef;--bd:#d5dbe5;--bd2:#e5e9f0;--bdh:#aab4c4;
+ --tx:#171c26;--tx2:#465063;--tx3:#5b6577;--hi:#0b0f16;--off:#a3adbd;
+ --green:#0a7a3f;--cyan:#0b6f82;--red:#c02c2c;--amber:#8a5700;
+ --g:10 122 63;--c:11 111 130;--r:192 44 44;--a:170 108 0;
+ --gtx:#08592f;--ctx:#085767;--rtx:#9c2020;--atx:#6e4500;--onacc:#fff;
+ --glass:rgba(255,255,255,.88);--code:#f7f9fc;--codeh:#eef1f6;--codetx:#1c2430;
+ --ic:#eef1f6;--icbd:#dce2eb;--ictx:#08592f;--zebra:rgba(20,30,50,.022);--thumb:#c3cad6;
+ --bub1:#e9f7ef;--bub2:#dff2e7;--bubtx:#12301f;--err1:#fff6f6;--err2:#fff0f0;
+ --sh1:rgba(25,35,60,.07);--sh2:rgba(25,35,60,.16);
+}}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg)}
-body{color:var(--tx);font:13.5px/1.55 var(--sans);-webkit-font-smoothing:antialiased;background:radial-gradient(900px 320px at 50% -150px,rgba(63,223,127,.09),transparent 70%) fixed,var(--bg)}
+body{color:var(--tx);font:13.5px/1.55 var(--sans);-webkit-font-smoothing:antialiased;background:radial-gradient(900px 320px at 50% -150px,rgb(var(--g)/.09),transparent 70%) fixed,var(--bg)}
 [hidden]{display:none!important}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent}
-::-webkit-scrollbar-thumb{background:#262c38;border-radius:8px;border:2px solid var(--bg)}
+::-webkit-scrollbar-thumb{background:var(--thumb);border-radius:8px;border:2px solid var(--bg)}
 svg{display:block}
-.av{flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font:700 10.5px/1 var(--sans);color:var(--tx2);background:linear-gradient(180deg,#262c3a,#181c25);border:1px solid rgba(255,255,255,.09);box-shadow:0 3px 10px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.05)}
+button{font:inherit;color:inherit}
+:focus{outline:none}:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.av{flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font:700 10.5px/1 var(--sans);color:#a6aebb;background:linear-gradient(180deg,#262c3a,#181c25);border:1px solid rgba(255,255,255,.09);box-shadow:0 3px 10px var(--sh1),inset 0 1px 0 rgba(255,255,255,.05)}
 .av img{width:64%;height:64%;display:block;-webkit-user-drag:none}
 .av.codex img{width:82%;height:82%}
 .av.big{width:34px;height:34px;border-radius:10px;font-size:12.5px}
@@ -96,13 +120,19 @@ svg{display:block}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}}
 @keyframes pop{0%{transform:scale(.5);opacity:.2}60%{transform:scale(1.18)}100%{transform:scale(1)}}
-.repo{flex:none;font:500 10.5px/1.7 var(--mono);color:#9ee9ba;background:rgba(63,223,127,.08);border:1px solid rgba(63,223,127,.22);border-radius:6px;padding:0 6px;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mdl{flex:none;font:500 10.5px/1.7 var(--mono);color:var(--cyan);background:rgba(92,214,230,.08);border:1px solid rgba(92,214,230,.22);border-radius:6px;padding:0 6px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.repo{flex:none;font:500 10.5px/1.7 var(--mono);color:var(--gtx);background:rgb(var(--g)/.08);border:1px solid rgb(var(--g)/.22);border-radius:6px;padding:0 6px;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mdl{flex:none;font:500 10.5px/1.7 var(--mono);color:var(--cyan);background:rgb(var(--c)/.08);border:1px solid rgb(var(--c)/.22);border-radius:6px;padding:0 6px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 kbd{font:600 10px/1 var(--mono);background:var(--s2);border:1px solid var(--bd);border-bottom-width:2px;border-radius:5px;padding:2px 5px;color:var(--tx2)}
+.stop{flex:none;display:inline-flex;align-items:center;gap:6px;background:transparent;border:1px solid var(--bd);color:var(--tx2);font:600 11.5px/1 var(--sans);padding:6px 10px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:color .15s,border-color .15s,background .15s}
+.stop svg{width:9px;height:9px}
+.stop:hover{color:var(--rtx);border-color:rgb(var(--r)/.45);background:rgb(var(--r)/.08)}
+.stop.armed{color:#fff;background:#c02c2c;border-color:#c02c2c}
+.stop:disabled{cursor:default;color:var(--tx3);background:transparent;border-color:var(--bd)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 """
 
 CSS = r"""
-.top{position:sticky;top:0;z-index:5;background:rgba(10,12,17,.84);backdrop-filter:blur(10px);border-bottom:1px solid var(--bd2)}
+.top{position:sticky;top:0;z-index:5;background:var(--glass);backdrop-filter:blur(10px);border-bottom:1px solid var(--bd2)}
 header{display:flex;align-items:center;gap:11px;padding:11px 16px 10px}
 .ttl{flex:1;min-width:0}
 .name{font-weight:650;font-size:14px;letter-spacing:.1px}
@@ -112,14 +142,15 @@ header{display:flex;align-items:center;gap:11px;padding:11px 16px 10px}
 .chip .budget{font-weight:400;color:var(--tx3)}
 .chip .ic svg{width:13px;height:13px}.chip .ic svg,.chip .ic .ring{animation:pop .4s ease}
 .chip .ic .ring{width:11px;height:11px;animation:spin .8s linear infinite}
-.chip.working{color:#c3f7d8;background:rgba(63,223,127,.09);border-color:rgba(63,223,127,.3)}
-.chip.done{color:#c3f3f9;background:rgba(92,214,230,.09);border-color:rgba(92,214,230,.32)}
-.chip.error{color:#ffc9c9;background:rgba(255,107,107,.1);border-color:rgba(255,107,107,.34)}
-.chip.lost{color:#ffe2ab;background:rgba(245,185,74,.1);border-color:rgba(245,185,74,.34)}
+.chip.working{color:var(--gtx);background:rgb(var(--g)/.09);border-color:rgb(var(--g)/.3)}
+.chip.done{color:var(--ctx);background:rgb(var(--c)/.09);border-color:rgb(var(--c)/.32)}
+.chip.error{color:var(--rtx);background:rgb(var(--r)/.1);border-color:rgb(var(--r)/.34)}
+.chip.stopped,.chip.lost{color:var(--atx);background:rgb(var(--a)/.1);border-color:rgb(var(--a)/.34)}
 .track{height:3px}
-.gfill{height:100%;width:0;border-radius:0 3px 3px 0;background:linear-gradient(90deg,var(--green),var(--cyan));box-shadow:0 0 12px rgba(63,223,127,.45);transition:width .6s cubic-bezier(.2,.7,.2,1)}
-.gfill.warn{background:linear-gradient(90deg,var(--green),var(--amber));box-shadow:0 0 12px rgba(245,185,74,.45)}
-.gfill.error{background:var(--red);box-shadow:0 0 12px rgba(255,107,107,.45)}
+.gfill{height:100%;width:0;border-radius:0 3px 3px 0;background:linear-gradient(90deg,var(--green),var(--cyan));box-shadow:0 0 12px rgb(var(--g)/.45);transition:width .6s cubic-bezier(.2,.7,.2,1)}
+.gfill.warn{background:linear-gradient(90deg,var(--green),var(--amber));box-shadow:0 0 12px rgb(var(--a)/.45)}
+.gfill.stopped{background:var(--amber);box-shadow:none}
+.gfill.error{background:var(--red);box-shadow:0 0 12px rgb(var(--r)/.45)}
 #chat{max-width:880px;margin:0 auto;padding:20px 16px 64px;display:flex;flex-direction:column;gap:14px}
 .empty{margin:22vh auto 0;display:flex;flex-direction:column;align-items:center;gap:12px;color:var(--tx3);font-size:13px}
 .empty .ring{width:22px;height:22px}
@@ -129,25 +160,26 @@ header{display:flex;align-items:center;gap:11px;padding:11px 16px 10px}
 .msg.user .col{align-items:flex-end;max-width:84%}
 .msg.bot .col{flex:1}
 .who{font-size:11px;font-weight:600;color:var(--tx3);padding:0 4px}
-.bubble{padding:10px 14px;border-radius:16px;border-top-right-radius:6px;word-break:break-word;min-width:0;background:linear-gradient(180deg,#16291f,#112119);border:1px solid rgba(63,223,127,.24);color:#e8f6ee;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.bubble{padding:10px 14px;border-radius:16px;border-top-right-radius:6px;word-break:break-word;min-width:0;background:linear-gradient(180deg,var(--bub1),var(--bub2));border:1px solid rgb(var(--g)/.24);color:var(--bubtx);box-shadow:0 6px 20px var(--sh1)}
 .btext{white-space:pre-wrap}
 .clampable .btext{max-height:7.6em;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 68%,transparent)}
 .expanded .btext{max-height:60vh;overflow:auto;-webkit-mask-image:none}
-.exp{margin-top:6px;font-size:11.5px;font-weight:600;color:var(--green);cursor:pointer;user-select:none;opacity:.85}
+.exp{display:block;margin-top:6px;padding:0;border:0;background:none;font-size:11.5px;font-weight:600;color:var(--green);cursor:pointer;user-select:none;opacity:.85}
 .exp:hover{opacity:1}
-.card,.trace{background:var(--s1);border:1px solid var(--bd);border-radius:14px;border-top-left-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.26);min-width:0;overflow:hidden}
-.card.err{border-color:rgba(255,107,107,.36);background:linear-gradient(180deg,#1b1215,#140e11)}
+.card,.trace{background:var(--s1);border:1px solid var(--bd);border-radius:14px;border-top-left-radius:6px;box-shadow:0 6px 24px var(--sh1);min-width:0;overflow:hidden}
+.card.err{border-color:rgb(var(--r)/.36);background:linear-gradient(180deg,var(--err1),var(--err2))}
 .card-h{display:flex;align-items:center;gap:8px;padding:7px 8px 7px 14px;border-bottom:1px solid var(--bd2);font-size:11.5px;color:var(--tx3)}
 .card-h .lbl{font-weight:650;color:var(--tx2)}
 .card-h .ic{color:var(--red)}.card-h .ic svg{width:13px;height:13px}
-.card.err .card-h{border-color:rgba(255,107,107,.16)}.card.err .card-h .lbl{color:#ffb8b8}
+.card.err .card-h{border-color:rgb(var(--r)/.16)}.card.err .card-h .lbl{color:var(--rtx)}
 .card-b{padding:11px 15px 13px}
 .btn{margin-left:auto;display:inline-flex;align-items:center;gap:5px;background:transparent;border:1px solid var(--bd);color:var(--tx3);font:600 11px/1 var(--sans);padding:5px 9px;border-radius:7px;cursor:pointer;transition:color .15s,border-color .15s,background .15s}
-.btn:hover{color:var(--tx);border-color:#3a4252;background:var(--s2)}
+.btn:hover{color:var(--tx);border-color:var(--bdh);background:var(--s2)}
 .btn svg{width:12px;height:12px}
-.btn.ok{color:var(--green);border-color:rgba(63,223,127,.4)}
-.trace.bad{border-color:rgba(255,107,107,.32)}
-.trace-head{display:flex;align-items:center;gap:9px;padding:9px 12px 9px 14px;cursor:pointer;user-select:none;font-size:12px;color:var(--tx2)}
+.btn.ok{color:var(--green);border-color:rgb(var(--g)/.4)}
+.trace.bad{border-color:rgb(var(--r)/.32)}
+.trace-head{display:flex;width:100%;align-items:center;gap:9px;padding:9px 12px 9px 14px;cursor:pointer;user-select:none;font:12px/1.55 var(--sans);text-align:left;color:var(--tx2);background:none;border:0}
+.trace-head:focus-visible{outline-offset:-2px;border-radius:13px}
 .trace-head:hover{background:var(--s2)}
 .trace-head .ic{color:var(--green);display:grid;place-items:center}.trace-head .ic svg{width:14px;height:14px;animation:pop .4s ease}
 .trace-head .ic .ring{width:11px;height:11px}
@@ -168,42 +200,46 @@ header{display:flex;align-items:center;gap:11px;padding:11px 16px 10px}
 .step.narration .node{border-color:var(--cyan)}
 .step.command .node{border-color:var(--green);background:var(--green)}
 .step.run .node{background:var(--s1);animation:beat 1.1s ease-in-out infinite}
-@keyframes beat{50%{box-shadow:0 0 0 5px rgba(63,223,127,.16)}}
+@keyframes beat{50%{box-shadow:0 0 0 5px rgb(var(--g)/.16)}}
 .step.fail .node,.step.bad .node{border-color:var(--red);background:var(--red)}
 .txt{min-width:0;font-size:12.5px;line-height:20px;word-break:break-word;white-space:pre-wrap;color:var(--tx2)}
-.cmd{font:11.5px/20px var(--mono);color:var(--tx);background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:1px 7px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.cmd{font:11.5px/20px var(--mono);color:var(--tx);background:var(--code);border:1px solid var(--bd);border-radius:6px;padding:1px 7px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .cmd b{color:var(--green);font-weight:600;margin-right:7px}
-.step.fail .cmd{border-color:rgba(255,107,107,.35)}
-.step.result .txt{color:var(--tx3)}.step.bad .txt{color:#ffb8b8}
+.step.fail .cmd{border-color:rgb(var(--r)/.35)}
+.step.result .txt{color:var(--tx3)}.step.bad .txt{color:var(--rtx)}
 .mark{display:flex;align-items:center;gap:4px;font:10.5px/20px var(--mono);white-space:nowrap;color:var(--tx3);min-height:20px}
 .mark svg{width:12px;height:12px;animation:pop .35s ease}.mark .ring{width:10px;height:10px;color:var(--green)}
 .step.ok .mark{color:var(--green)}.step.fail .mark{color:var(--red)}
-.serr{grid-column:3/-1;margin-top:5px;padding:5px 9px;border-radius:7px;background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.2);color:#ffb8b8;font:11px/1.5 var(--mono);white-space:pre-wrap;word-break:break-word}
+.serr{grid-column:3/-1;margin-top:5px;padding:5px 9px;border-radius:7px;background:rgb(var(--r)/.08);border:1px solid rgb(var(--r)/.2);color:var(--rtx);font:11px/1.5 var(--mono);white-space:pre-wrap;word-break:break-word}
 .md{line-height:1.62}
 .md>:first-child{margin-top:0!important}.md>:last-child{margin-bottom:0!important}
-.md .h{font-weight:700;margin:16px 0 6px;color:#fff;line-height:1.3}
-.md .h1{font-size:18px}.md .h2{font-size:16px}.md .h3{font-size:14.5px;color:#d3f6e1}.md .h4,.md .h5,.md .h6{font-size:13.5px;color:var(--tx2)}
+.md .h{font-weight:700;margin:16px 0 6px;color:var(--hi);line-height:1.3}
+.md .h1{font-size:18px}.md .h2{font-size:16px}.md .h3{font-size:14.5px}.md .h4,.md .h5,.md .h6{font-size:13.5px;color:var(--tx2)}
 .md .p{margin:6px 0;white-space:pre-wrap;word-break:break-word}
 .md .li{display:flex;gap:9px;margin:4px 0}
 .md .li.l1{margin-left:20px}.md .li.l2{margin-left:40px}.md .li.l3{margin-left:60px}
 .md .bul{flex:none;min-width:14px;text-align:right;color:var(--green);font-weight:700}
+.md .bul.box{display:grid;place-items:center;width:14px;height:14px;min-width:14px;margin-top:4px;border:1.5px solid var(--tx3);border-radius:4px}
+.md .bul.box.on{color:var(--onacc);background:var(--green);border-color:var(--green)}.md .bul.box svg{width:10px;height:10px}
 .md .lit{min-width:0;white-space:pre-wrap;word-break:break-word}
-.md .bq{margin:9px 0;padding:7px 12px;border-left:3px solid var(--cyan);background:rgba(92,214,230,.06);border-radius:0 9px 9px 0;color:var(--tx2);white-space:pre-wrap}
+.md .bq{margin:9px 0;padding:7px 12px;border-left:3px solid var(--cyan);background:rgb(var(--c)/.06);border-radius:0 9px 9px 0;color:var(--tx2)}
+.md .bq>:first-child{margin-top:0}.md .bq>:last-child{margin-bottom:0}
 .md .hr{border:0;border-top:1px solid var(--bd);margin:14px 0}
-.md code{font:12px var(--mono);background:#1a1f2a;border:1px solid #262c39;padding:1px 5px;border-radius:5px;color:#a8ebbc}
-.md .cb{margin:10px 0;border:1px solid var(--bd);border-radius:10px;background:#07090d;overflow:hidden}
-.md .cbh{display:flex;align-items:center;gap:8px;padding:4px 5px 4px 12px;font:650 10px/1 var(--sans);letter-spacing:.6px;text-transform:uppercase;color:var(--tx3);background:#0d1017;border-bottom:1px solid var(--bd2)}
-.md pre.code{margin:0;padding:11px 13px;overflow:auto;font:12px/1.6 var(--mono);color:#e4ece6;white-space:pre}
+.md code{font:12px var(--mono);background:var(--ic);border:1px solid var(--icbd);padding:1px 5px;border-radius:5px;color:var(--ictx)}
+.md .cb{margin:10px 0;border:1px solid var(--bd);border-radius:10px;background:var(--code);overflow:hidden}
+.md .cbh{display:flex;align-items:center;gap:8px;padding:4px 5px 4px 12px;font:650 10px/1 var(--sans);letter-spacing:.6px;text-transform:uppercase;color:var(--tx3);background:var(--codeh);border-bottom:1px solid var(--bd2)}
+.md pre.code{margin:0;padding:11px 13px;overflow:auto;font:12px/1.6 var(--mono);color:var(--codetx);white-space:pre}
 .md .tw{overflow:auto;margin:10px 0;border:1px solid var(--bd);border-radius:10px}
 .md table{border-collapse:collapse;width:100%;font-size:12.5px}
 .md th,.md td{padding:6px 11px;text-align:left;vertical-align:top;border-bottom:1px solid var(--bd2)}
 .md th{background:var(--s2);color:var(--tx2);font-weight:650;font-size:11.5px}
-.md tr:last-child td{border-bottom:0}.md tr:nth-child(odd) td{background:rgba(255,255,255,.018)}
-.md .lnk{color:var(--cyan);text-decoration:underline;text-decoration-color:rgba(92,214,230,.4);text-underline-offset:2px;cursor:help}
-.md strong{color:#fff;font-weight:650}.md em{color:#eef0f4}.md del{opacity:.55}
-.card.err .md strong{color:#ffd6d6}
-.shot{align-self:flex-start;max-width:100%;border-radius:14px;border:1px solid var(--bd);box-shadow:0 10px 30px rgba(0,0,0,.4);display:block}
-.jump{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;background:rgba(21,25,34,.94);backdrop-filter:blur(8px);border:1px solid #2c3342;color:var(--tx);font:600 12px var(--sans);padding:7px 14px;border-radius:999px;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:6;animation:rise .3s ease}
+.md .ar{text-align:right;font-variant-numeric:tabular-nums}.md .ac{text-align:center}
+.md tr:last-child td{border-bottom:0}.md tr:nth-child(odd) td{background:var(--zebra)}
+.md .lnk{color:var(--cyan);text-decoration:underline;text-decoration-color:rgb(var(--c)/.4);text-underline-offset:2px;cursor:help}
+.md strong{color:var(--hi);font-weight:650}.md del{opacity:.6}
+.card.err .md strong{color:var(--rtx)}
+.shot{align-self:flex-start;max-width:100%;border-radius:14px;border:1px solid var(--bd);box-shadow:0 10px 30px var(--sh2);display:block}
+.jump{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;background:var(--s2);border:1px solid var(--bdh);color:var(--tx);font:600 12px var(--sans);padding:7px 14px;border-radius:999px;cursor:pointer;box-shadow:0 8px 24px var(--sh2);z-index:6;animation:rise .3s ease}
 .jump svg{width:13px;height:13px;color:var(--green)}
 """
 
@@ -215,11 +251,13 @@ BODY = r"""
   <div class="ttl"><div class="name">Agent Intern</div>
    <div class="subt"><span id="bkname">connecting…</span><span class="mdl" id="mdl" hidden></span><span class="repo" id="repo" hidden></span></div></div>
   <div class="chip" id="chip"><span class="ic" id="chipic"></span><span id="st">Connecting</span><span class="budget" id="budget"></span></div>
+  <button type="button" class="stop" id="stop" hidden></button>
  </header>
  <div class="track" id="track"><div class="gfill" id="gfill"></div></div>
 </div>
-<div id="chat"></div>
-<button class="jump" id="jump" hidden><svg viewBox="0 0 16 16"><path d="M8 3v10m-4-4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Jump to latest</button>
+<div class="sr" id="live" role="status"></div>
+<div id="chat" role="log" aria-live="off" aria-label="Conversation"></div>
+<button type="button" class="jump" id="jump" hidden><svg viewBox="0 0 16 16"><path d="M8 3v10m-4-4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="jumpt">Jump to latest</span></button>
 """
 
 BASE_JS = r"""
@@ -234,7 +272,7 @@ function bkName(b){return BK[b]||"agy";}
 function esc(s){return String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");}
 function fmtS(s){s=Math.max(0,+s||0);if(s<60)return s.toFixed(1)+"s";return Math.floor(s/60)+"m"+String(Math.floor(s%60)).padStart(2,"0")+"s";}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
-const SV=(d,extra)=>'<svg viewBox="0 0 16 16"'+(extra||"")+'>'+d+'</svg>';
+const SV=d=>'<svg viewBox="0 0 16 16" aria-hidden="true">'+d+'</svg>';
 const ST='fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"';
 const IC={
  check:SV('<path d="M3.5 8.5l3 3 6-7" '+ST+' stroke-width="2"/>'),
@@ -244,13 +282,16 @@ const IC={
  warn:SV('<path d="M8 2.5l6 11H2z" '+ST+' stroke-width="1.5"/><path d="M8 7v2.8" '+ST+' stroke-width="1.6"/><circle cx="8" cy="11.8" r=".9" fill="currentColor"/>'),
  clock:SV('<circle cx="8" cy="8" r="5.6" '+ST+' stroke-width="1.5"/><path d="M8 5v3.2l2.1 1.4" '+ST+' stroke-width="1.5"/>'),
 };
-const RING="<span class='ring'></span>";
+const RING="<span class='ring' aria-hidden='true'></span>";
+const SQUARE=SV('<rect x="2" y="2" width="12" height="12" rx="2.5" fill="currentColor"/>');
 // A logo tile for backend `b` (or "claude"), falling back to a monogram.
 function paintAvatar(a,n){
  a.textContent="";a.title=NAMES[n]||n;
  if(LOGO[n]){const i=el("img");i.src=LOGO[n];i.alt="";a.appendChild(i);}else a.textContent=MONO[n]||"?";
 }
 function avatar(b,big){const n=b==="claude"?b:bkName(b),a=el("div","av "+n+(big?" big":""));paintAvatar(a,n);return a;}
+// Tell a screen reader something once. The clocks tick far too often to be announced.
+function announce(text){const n=$("live");if(n&&n.textContent!==text)n.textContent=text;}
 function copyText(txt,btn){
  navigator.clipboard.writeText(txt).then(()=>{
   const s=btn.querySelector("span")||btn,o=s.textContent;
@@ -262,6 +303,27 @@ function copyText(txt,btn){
 
 BASE_JS = BASE_JS.replace("__LOGOS__", _logo_uris())
 
+# The Stop button, for the pages that watch a run. The stats page has nothing to stop, and
+# never builds markup from strings, so it goes without.
+STOP_JS = r"""
+// A Stop button: the first press arms it, a second within three seconds sends the stop.
+// `label` is what it reads at rest ("" for an icon alone), `name` its accessible name and
+// `url()` the address to POST to. It stays on "Stopping…" until the page takes it away; a
+// refusal means the run had already ended, which the next poll shows.
+function stopButton(b,label,name,url){
+ b.type="button";b.innerHTML=SQUARE+"<span></span>";const s=b.lastChild;let t=null;
+ b._rest=()=>{clearTimeout(t);t=null;b.disabled=false;b.classList.remove("armed");s.textContent=label;s.hidden=!label;b.setAttribute("aria-label",name);b.title=name;};
+ const say=(text,full)=>{s.hidden=false;s.textContent=text;b.setAttribute("aria-label",full);};
+ b.onclick=e=>{
+  e.stopPropagation();
+  if(!t){b.classList.add("armed");say("Stop?","Press again to stop");t=setTimeout(b._rest,3000);return;}
+  clearTimeout(t);t=null;b.classList.remove("armed");b.disabled=true;say("Stopping…","Stopping");
+  fetch(url(),{method:"POST",cache:"no-store"}).then(r=>{if(!r.ok)b._rest();}).catch(b._rest);
+ };
+ b._rest();return b;
+}
+"""
+
 # The rendering half. A page supplies the poll loop that feeds it: setAgent, then
 # resetChat / userBubble / newTrace when a run starts, addStep per event, then
 # finishTrace and botCard, with setState driving the header on every poll.
@@ -269,18 +331,42 @@ JS = r"""
 // "result" texts that only mean the command before them finished fine; anything
 // else a backend reports as a result is a failure, except codex's file changes.
 const OK_RE=/^(done|command finished)$/i,INFO_RE=/^file change/i,BARE_FAIL=/^(failed|tool failed|error)$/i;
-const COPY_BTN=cls=>"<button class='btn "+cls+"'>"+IC.copy+"<span>Copy</span></button>";
+const COPY_BTN=cls=>"<button type='button' class='btn "+cls+"'>"+IC.copy+"<span>Copy</span></button>";
 document.addEventListener("click",e=>{
  const b=e.target.closest&&e.target.closest(".ccopy");
  if(b){const p=b.closest(".cb").querySelector("pre");if(p)copyText(p.textContent,b);}
 });
 
-// ---- follow the bottom unless the reader scrolled up
-let follow=true;
+// ---- scrolling. While the agent works the page follows the newest step, unless the reader
+// scrolled up. When it finishes, the page goes to where the answer STARTS, and stays put.
+let follow=true,anchor=null,anchorY=-1,answerAt=null;
 function toBottom(){window.scrollTo(0,document.body.scrollHeight);}
-function maybeBottom(){if(follow)toBottom();}
-window.addEventListener("scroll",()=>{follow=window.innerHeight+window.scrollY>=document.body.scrollHeight-44;$("jump").hidden=follow;});
-$("jump").onclick=()=>{follow=true;$("jump").hidden=true;toBottom();};
+function maybeBottom(){if(anchor)toAnchor();else if(follow&&!answerAt)toBottom();}
+function toAnchor(){
+ if(!anchor)return;
+ if(anchorY>=0&&Math.abs(window.scrollY-anchorY)>2){anchor=null;return;} // the reader took over
+ const y=anchor.getBoundingClientRect().top+window.scrollY-document.querySelector(".top").offsetHeight-14;
+ // A short conversation shows from its start: the prompt and the answer both fit.
+ window.scrollTo(0,y<window.innerHeight*.45?0:y);anchorY=window.scrollY;
+}
+// `node` is where the finished answer begins. A reader who had scrolled away is not moved,
+// but the button offers the way there.
+function showAnswer(node){
+ answerAt=node;$("jumpt").textContent="Jump to answer";
+ if(follow){anchor=node;anchorY=-1;toAnchor();requestAnimationFrame(()=>requestAnimationFrame(toAnchor));}
+ syncJump();
+}
+function syncJump(){
+ follow=window.innerHeight+window.scrollY>=document.body.scrollHeight-44;
+ $("jump").hidden=answerAt?answerAt.getBoundingClientRect().top<window.innerHeight-70:follow;
+}
+window.addEventListener("scroll",syncJump);
+$("jump").onclick=()=>{
+ if(answerAt){anchor=answerAt;anchorY=-1;toAnchor();}else{follow=true;toBottom();}
+ $("jump").hidden=true;
+};
+// Something the reader opened or closed: leave the page where they are looking.
+function readerToggled(){anchor=null;syncJump();}
 
 // ---- markdown (input is escaped before any tag is added)
 function inl(s){
@@ -291,44 +377,92 @@ function inl(s){
   .replace(/~~([^~]+)~~/g,"<del>$1</del>")).join("");
 }
 const TSEP=/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
-function cells(ln){return ln.trim().replace(/^\|/,"").replace(/\|$/,"").split("|").map(c=>inl(c.trim()));}
-function li(ind,bul,txt){
- const d=Math.min(3,Math.floor(ind.replace(/\t/g,"  ").length/2));
- return "<div class='li"+(d?" l"+d:"")+"'><span class='bul'>"+bul+"</span><span class='lit'>"+inl(txt)+"</span></div>";
+const HR=/^\s*([-*_])(\s*\1){2,}\s*$/,BUL=/^(\s*)[-*+]\s+(.*)$/,NUM=/^(\s*)(\d+)[.)]\s+(.*)$/,QUO=/^\s*&gt;\s?(.*)$/;
+function rawCells(ln){return ln.trim().replace(/^\|/,"").replace(/\|$/,"").replace(/\\\|/g,"\u0001").split("|").map(c=>c.replace(/\u0001/g,"|").trim());}
+function fence(ln){
+ const f=ln.match(/^(\s*)(`{3,}|~{3,})\s*([\w+#.-]*)(.*)$/);
+ return f&&!f[4].includes("`")?f:null;
 }
-function md(src){
- const L=esc(src).split("\n"),out=[];let i=0;
+function isTable(L,i){return /^\s*\|.*\|\s*$/.test(L[i])&&i+1<L.length&&TSEP.test(L[i+1]);}
+// Whether line i starts a block of its own, ending the paragraph above it. A number does
+// only as "1.": prose wraps in front of a year or a count too.
+function startsBlock(L,i){
+ const ln=L[i],n=ln.match(NUM);
+ return !!fence(ln)||isTable(L,i)||/^#{1,6}\s+/.test(ln)||HR.test(ln)||QUO.test(ln)||BUL.test(ln)||!!(n&&n[2]==="1");
+}
+// The lines of one paragraph. In Markdown a line break is a space, and models wrap long
+// prose at some column; but they also write short lines they mean to keep ("Saved to x.png",
+// then its size). So a line is joined to the next only if it is long enough to have been
+// wrapped. `keep` (error output) keeps every break.
+const WRAPPED=50;
+function para(ls,keep){
+ let s="",sep="";
+ for(const l of ls){
+  const t=keep?l:l.trim().replace(/\\$/,"");
+  s+=sep+t;
+  sep=keep||/(\s\s|\\)$/.test(l)||t.replace(/&#?\w+;/g,"x").length<WRAPPED?"\n":" ";
+ }
+ return inl(s);
+}
+function li(ind,bul,html,cls,label){
+ const d=Math.min(3,Math.floor(ind.replace(/\t/g,"  ").length/2));
+ return "<div role='listitem' class='li"+(d?" l"+d:"")+"'><span class='bul"+(cls||"")+"'"+(label?" role='img' aria-label='"+label+"'":"")+">"+bul+"</span><span class='lit'>"+html+"</span></div>";
+}
+function md(src,keep){return blocks(esc(src).split("\n"),!!keep,0);}
+function blocks(L,keep,depth){
+ const out=[];let i=0,inList=false;
+ const add=(html,item)=>{
+  if(!!item!==inList){out.push(item?"<div role='list'>":"</div>");inList=!!item;}
+  out.push(html);
+ };
+ // the rest of a paragraph (or list item) that opened on the line before i
+ const more=(first,item)=>{
+  const ls=[first];
+  while(i<L.length&&L[i].trim()!==""&&!startsBlock(L,i)&&
+   !(item&&(NUM.test(L[i])||!/^\s\s/.test(L[i])&&L[i-1].length<WRAPPED)))ls.push(L[i++]);
+  return para(ls,keep);
+ };
  while(i<L.length){
-  const ln=L[i];
-  const f=ln.match(/^\s*```\s*([\w+#.-]*)/);
+  const ln=L[i],f=fence(ln);
   if(f){
-   const code=[];i++;
-   while(i<L.length&&!/^\s*```\s*$/.test(L[i]))code.push(L[i++]);
+   const code=[],end=new RegExp("^\\s*\\"+f[2][0]+"{"+f[2].length+",}\\s*$"),ind=new RegExp("^\\s{0,"+f[1].length+"}");i++;
+   while(i<L.length&&!end.test(L[i]))code.push(L[i++].replace(ind,""));
    i++;
-   out.push("<div class='cb'><div class='cbh'><span>"+(f[1]||"code")+"</span>"+COPY_BTN("ccopy")+
-    "</div><pre class='code'>"+code.join("\n")+"</pre></div>");
+   add("<div class='cb'><div class='cbh'><span>"+(f[3]||"code")+"</span>"+COPY_BTN("ccopy")+
+    "</div><pre class='code' tabindex='0'>"+code.join("\n")+"</pre></div>");
    continue;
   }
-  if(/^\s*\|.*\|\s*$/.test(ln)&&i+1<L.length&&TSEP.test(L[i+1])){
-   const head=cells(ln),rows=[];i+=2;
-   while(i<L.length&&/^\s*\|/.test(L[i]))rows.push(cells(L[i++]));
-   out.push("<div class='tw'><table><tr>"+head.map(c=>"<th>"+c+"</th>").join("")+"</tr>"+
-    rows.map(r=>"<tr>"+r.map(c=>"<td>"+c+"</td>").join("")+"</tr>").join("")+"</table></div>");
+  if(isTable(L,i)){
+   const al=rawCells(L[i+1]).map(c=>/^:.*:$/.test(c)?" class='ac'":/:$/.test(c)?" class='ar'":"");
+   const tr=(ln,t)=>"<tr>"+rawCells(ln).map((c,j)=>"<"+t+(al[j]||"")+">"+inl(c)+"</"+t+">").join("")+"</tr>";
+   const head=tr(ln,"th"),rows=[];i+=2;
+   while(i<L.length&&/^\s*\|/.test(L[i]))rows.push(tr(L[i++],"td"));
+   add("<div class='tw'><table>"+head+rows.join("")+"</table></div>");
    continue;
   }
   i++;
-  const h=ln.match(/^(#{1,6})\s+(.*)$/);
-  if(h){out.push("<div class='h h"+h[1].length+"'>"+inl(h[2])+"</div>");continue;}
-  if(/^\s*([-*_])(\s*\1){2,}\s*$/.test(ln)){out.push("<hr class='hr'>");continue;}
-  const q=ln.match(/^\s*&gt;\s?(.*)$/);
-  if(q){out.push("<div class='bq'>"+inl(q[1])+"</div>");continue;}
-  const b=ln.match(/^(\s*)[-*+]\s+(.*)$/);
-  if(b){out.push(li(b[1],"•",b[2]));continue;}
-  const n=ln.match(/^(\s*)(\d+)[.)]\s+(.*)$/);
-  if(n){out.push(li(n[1],n[2]+".",n[3]));continue;}
   if(ln.trim()==="")continue;
-  out.push("<div class='p'>"+inl(ln)+"</div>");
+  const h=ln.match(/^(#{1,6})\s+(.*)$/);
+  if(h){add("<div class='h h"+h[1].length+"' role='heading' aria-level='"+h[1].length+"'>"+inl(h[2])+"</div>");continue;}
+  if(HR.test(ln)){add("<hr class='hr'>");continue;}
+  const q=ln.match(QUO);
+  if(q&&depth<4){
+   const inner=[q[1]];let m;
+   while(i<L.length&&(m=L[i].match(QUO))){inner.push(m[1]);i++;}
+   add("<div class='bq'>"+blocks(inner,keep,depth+1)+"</div>");continue;
+  }
+  const b=ln.match(BUL);
+  if(b){
+   const box=b[2].match(/^\[([ xX])\]\s+(.*)$/);
+   if(!box)add(li(b[1],"•",more(b[2],true)),true);
+   else{const on=box[1]!==" ";add(li(b[1],on?IC.check:"",more(box[2],true)," box"+(on?" on":""),on?"Done":"To do"),true);}
+   continue;
+  }
+  const n=ln.match(NUM);
+  if(n){add(li(n[1],n[2]+".",more(n[3],true)),true);continue;}
+  add("<div class='p'>"+more(ln,false)+"</div>");
  }
+ if(inList)out.push("</div>");
  return out.join("");
 }
 
@@ -336,7 +470,7 @@ function md(src){
 // answers on the left, its avatar shown once per run of consecutive messages.
 let AGENT="agy",TITLE="Agent Intern";
 function resetChat(){
- $("chat").innerHTML="";follow=true;$("jump").hidden=true;
+ $("chat").innerHTML="";follow=true;anchor=answerAt=null;$("jump").hidden=true;$("jumpt").textContent="Jump to latest";
  traceEl=traceBody=null;pending=[];nSteps=nCmds=0;
 }
 function emptyState(text){
@@ -356,25 +490,35 @@ function userBubble(text,who){
  b.appendChild(t);col.appendChild(b);
  requestAnimationFrame(()=>{
   if(t.scrollHeight>t.clientHeight+2){
-   const x=el("div","exp","Show more");
-   x.onclick=()=>{const e=b.classList.toggle("expanded");x.textContent=e?"Show less":"Show more";maybeBottom();};
+   const x=el("button","exp","Show more");x.type="button";x.setAttribute("aria-expanded","false");
+   x.onclick=()=>{const e=b.classList.toggle("expanded");x.textContent=e?"Show less":"Show more";x.setAttribute("aria-expanded",e);readerToggled();};
    b.appendChild(x);
   }else b.classList.remove("clampable");
   maybeBottom();
  });
 }
-// An answer as a Markdown card. opts: {copy, err, meta}.
+// An answer as a Markdown card, returned so showAnswer can go to it. opts: {copy, err,
+// meta}; err is a failure, whose text keeps its line breaks.
 function botCard(text,label,opts){
  opts=opts||{};
  const col=row("bot"),c=el("div","card"+(opts.err?" err":"")),h=el("div","card-h");
  if(opts.err){const i=el("span","ic");i.innerHTML=IC.x;h.appendChild(i);}
  h.appendChild(el("span","lbl",label||""));
  if(opts.meta)h.appendChild(el("span","meta",opts.meta));
- if(opts.copy){const cp=el("button","btn");cp.innerHTML=IC.copy+"<span>Copy</span>";cp.onclick=()=>copyText(text,cp);h.appendChild(cp);}
- const b=el("div","card-b md");b.innerHTML=md(text||"");
- c.appendChild(h);c.appendChild(b);col.appendChild(c);maybeBottom();
+ if(opts.copy){const cp=el("button","btn");cp.type="button";cp.innerHTML=IC.copy+"<span>Copy</span>";cp.onclick=()=>copyText(text,cp);h.appendChild(cp);}
+ const b=el("div","card-b md");b.innerHTML=md(text||"",opts.err);
+ c.appendChild(h);c.appendChild(b);col.appendChild(c);maybeBottom();return c;
 }
-function imageCard(src){const im=el("img","shot");im.onload=maybeBottom;im.src=src;row("bot").appendChild(im);}
+function imageCard(src){const im=el("img","shot");im.alt="The generated image";im.onload=maybeBottom;im.src=src;row("bot").appendChild(im);return im;}
+// The end of a run, for both windows: close the timeline, then show what came of it. `r` is
+// {status, answer, image, elapsed}, `back` the backend's short name.
+function showResult(r,back){
+ finishTrace(r.status);
+ const err=r.status==="error",label={error:"Failed",stopped:"Stopped"}[r.status]||"Answer";let at=null;
+ if(r.image)at=imageCard("/image?k="+K+"&p="+encodeURIComponent(r.image));
+ if(r.answer){const c=botCard(r.answer,label,{copy:r.status==="done",err:err,meta:back+" · "+fmtS(r.elapsed)});at=at||c;}
+ if(at)showAnswer(at);
+}
 
 // ---- the live step timeline. A command stays "running" until its result settles it
 // (with its duration): the result carrying the same call id, since tools run in parallel
@@ -385,13 +529,14 @@ function plural(n,w){return n+" "+w+(n===1?"":"s");}
 function newTrace(commandsArriveFinished){
  settleOnArrival=!!commandsArriveFinished;
  const tr=el("div","trace");
- tr.innerHTML="<div class='trace-head'><span class='ic'>"+RING+"</span><span class='tlabel'>Working</span>"+
-  "<span class='tmeta'></span><span class='chev'>"+IC.chev+"</span></div>"+
+ tr.innerHTML="<button type='button' class='trace-head' aria-expanded='true'><span class='ic'>"+RING+"</span><span class='tlabel'>Working</span>"+
+  "<span class='tmeta'></span><span class='chev'>"+IC.chev+"</span></button>"+
   "<div class='trace-body'><div class='wait'>"+RING+"Waiting for the first step…</div></div>";
- tr.querySelector(".trace-head").onclick=()=>tr.classList.toggle("collapsed");
+ tr.querySelector(".trace-head").onclick=()=>{setOpen(tr,tr.classList.contains("collapsed"));readerToggled();};
  row("bot").appendChild(tr);
  traceEl=tr;traceBody=tr.querySelector(".trace-body");
 }
+function setOpen(tr,open){tr.classList.toggle("collapsed",!open);tr.querySelector(".trace-head").setAttribute("aria-expanded",open);}
 function stepRow(cls,e){
  const r=el("div","step "+cls),t=el("span","txt");
  r.appendChild(el("span","ts",e.t!=null?fmtS(e.t):""));
@@ -432,12 +577,12 @@ function finishTrace(status){
  pending.forEach(r=>settle(r,"",null,""));pending=[];
  if(!traceEl)return;
  if(!traceBody.querySelector(".step")){traceEl.closest(".msg").remove();traceEl=traceBody=null;return;}
- const bad=status==="error";
- traceEl.querySelector(".ic").innerHTML=bad?IC.x:IC.check;
+ const bad=status==="error",cut=status==="stopped";
+ traceEl.querySelector(".ic").innerHTML=bad?IC.x:cut?SQUARE:IC.check;
  traceEl.querySelector(".tlabel").textContent=plural(nSteps,"step");
  traceEl.querySelector(".tmeta").textContent=nCmds?"· "+plural(nCmds,"command"):"";
- // A failed run keeps its timeline open: the steps are how you see what went wrong.
- if(bad)traceEl.classList.add("bad");else traceEl.classList.add("collapsed");
+ // A run that failed or was stopped keeps its timeline open: the steps say how far it got.
+ traceEl.classList.toggle("bad",bad);setOpen(traceEl,bad||cut);
 }
 
 // ---- header: who is working, a status chip with a live clock (ticks locally
@@ -453,22 +598,29 @@ function paintClock(){
  $("track").title=clk.timeout>0?fmtS(e)+" of the "+fmtS(clk.timeout)+" time budget":"";
 }
 function setIcon(k,html){const i=$("chipic");if(i.dataset.k!==k){i.innerHTML=html;i.dataset.k=k;}}
-// state: working | queued | done | error | lost | idle. o: {start, timeout, elapsed}.
+// The header's Stop button, there while the run can be stopped. A page calls initStop once
+// with the address to POST to, and setState(…, {stop:true}) while there is an agent to stop.
+function initStop(name,url){stopButton($("stop"),"Stop",name,url);}
+const ENDED={done:"Done",error:"Failed",stopped:"Stopped"};
+// state: working | queued | done | error | stopped | lost | idle.
+// o: {start, timeout, elapsed, stop}.
 function setState(state,o){
  o=o||{};clk={state,start:o.start||0,timeout:o.timeout||0,elapsed:o.elapsed||0};
- const g=$("gfill");$("chip").className="chip "+state;
+ const g=$("gfill"),b=$("stop");$("chip").className="chip "+state;
+ if(b.hidden!==!o.stop){b.hidden=!o.stop;if(o.stop)b._rest();}
  if(state==="working"){setIcon("w",RING);if(!tickT)tickT=setInterval(paintClock,100);paintClock();}
  else{
   if(tickT){clearInterval(tickT);tickT=null;}
   $("budget").textContent="";
-  setIcon(state,{done:IC.check,error:IC.x,lost:IC.warn}[state]||IC.clock);
-  if(state==="done"||state==="error"){
-   $("st").textContent=(state==="done"?"Done":"Failed")+" · "+fmtS(o.elapsed);
-   g.style.width="100%";g.className="gfill"+(state==="error"?" error":"");
+  setIcon(state,{done:IC.check,error:IC.x,stopped:SQUARE,lost:IC.warn}[state]||IC.clock);
+  if(ENDED[state]){
+   $("st").textContent=ENDED[state]+" · "+fmtS(o.elapsed);
+   g.style.width="100%";g.className="gfill"+(state==="done"?"":" "+state);
   }else if(state==="lost")$("st").textContent="Disconnected";
   else{$("st").textContent=state==="queued"?"Queued":"Idle";g.style.width="0";g.className="gfill";}
  }
- document.title=({working:"● ",done:"✓ ",error:"✗ ",lost:"⚠ "}[state]||"")+TITLE;
+ announce(ENDED[state]?ENDED[state]+" in "+fmtS(o.elapsed):state==="lost"?"Disconnected":state==="working"?"Working":"");
+ document.title=({working:"● ",done:"✓ ",error:"✗ ",stopped:"■ ",lost:"⚠ "}[state]||"")+TITLE;
 }
 function setAgent(b,repo,model){
  AGENT=bkName(b);
@@ -488,7 +640,7 @@ def page(title: str, script: str, css: str = "", body: str = "") -> str:
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
         '<meta name="google" content="notranslate">\n'
         f"<title>{title}</title><style>{BASE_CSS}{CSS}{css}</style></head><body>{BODY}{body}"
-        f"<script>{BASE_JS}{JS}{script}</script></body></html>"
+        f"<script>{BASE_JS}{STOP_JS}{JS}{script}</script></body></html>"
     )
 
 

@@ -6,6 +6,20 @@ Version-by-version compatibility notes: what changed upstream, what the bridge d
 
 ## Status & caveats
 
+- 🛑 **Stop button in the watch windows, and a cancelled watched call that kept running — fixed.** With
+  `watch=true`, a host that cancelled a single-run tool (`*_ask`, `*_continue`, `antigravity_image`)
+  left its agent running to the timeout, still spending quota and able to edit files: those calls ran in
+  a thread nothing could reach. They now run like unwatched ones, so a cancel ends the process tree,
+  and so does the new Stop button (one per run, one per swarm worker, and **Stop all**). The stop
+  request needs the window's token and must come from the window itself. **Checked live** on Windows,
+  2026-12-24: a watched `antigravity_ask` (agy 1.6.4, `gemini-4-neon-high`) stopped from its page
+  ended 0.3 s later, no agy process was left and the host was told the user had stopped it; in a
+  three-worker `agent_swarm` on opencode 2.2.5's free models, one worker stopped from its card ended
+  and the other two returned their answers; a watched jury of three free models filled its score table one
+  juror at a time, with the numbers of the table the host got. The windows were driven in Chrome in both
+  themes. **Not checked:** Stop on a live run of the other backends (they share the same code, tested
+  with stand-in processes), a cancel sent from inside Claude Code or agy, the windows with an actual
+  screen reader, and any of this on macOS or Linux beyond the test suite.
 - ✅ **Re-verified on agy 1.6.4 (sixteen releases from 1.5.20). No break; the catalog moved again.**
   Windows, 2026-12-24, through the bridge's own runners on agy's default model
   (`gemini-4-neon-high`, also what `/model` picks in a clean home directory): a watched ask, a

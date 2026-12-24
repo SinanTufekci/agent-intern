@@ -374,6 +374,8 @@ Everything the sub-agents do is covered above. Apart from that, the bridge itsel
 - **Opens a local port only when asked.** The watch window starts an HTTP listener on `127.0.0.1` the
   first time a call passes `watch=true`; it checks the `Host` header and a per-process token on every
   request. Without `watch` no listener exists.
+  The one request that changes anything is the **Stop** button's: a `POST` that must also come from
+  the page's own origin. All it can do is end an agent that this server started.
   Its pages and `/events` answers go out with `Cache-Control: no-store`, `nosniff`, no referrer and a
   Content-Security-Policy that allows only the page's own inline script and its own origin, so what the
   window shows is not written to the browser's disk cache. The swarm window runs in a throwaway Chrome

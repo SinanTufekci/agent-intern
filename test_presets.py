@@ -460,3 +460,70 @@ def test_strengths_and_weaknesses_render_as_lists():
     out = sp.render_jury(p, [sp.score(p, "J", "codex", WorkerResult(0, True, answer=ans))])
     assert "Strengths:\n  - Clear goal." in out
     assert "Weaknesses:\n  - No budget.\n  - No meter." in out
+
+
+# ------------------------------------------------------------------ the dashboard's score table
+
+
+def test_the_scoreboard_holds_the_numbers_of_the_rendered_table():
+    p = _jury(["Tech", "Impact", "Skeptic"])
+    verdicts = [
+        sp.score(p, "Tech", "codex", WorkerResult(0, True, answer=_answer(9, 7))),
+        None,  # still at work
+        sp.score(p, "Skeptic", "copilot", WorkerResult(2, True, answer=_answer(3, 6))),
+    ]
+    board = sp.scoreboard(p, verdicts)
+    assert [(j["index"], j["role"]) for j in board["jurors"]] == [(0, "Tech"), (2, "Skeptic")]
+    assert board["of"] == 3 and (board["lo"], board["hi"]) == p.scale
+    novelty, clarity = board["rows"]
+    assert (novelty["scores"], novelty["mean"], novelty["spread"]) == ([9.0, 3.0], 6.0, 6.0)
+    assert novelty["flag"] is True and clarity["flag"] is False
+    assert json.loads(json.dumps(board)) == board  # it travels to the page as JSON
+    assert sp.scoreboard(p, [None, None, None]) is None
+
+
+def test_a_jurors_window_shows_its_verdict_as_text():
+    p = _jury(["J", "K"])
+    ans = _answer(8, 5, strengths=["Clear | goal."], weaknesses=["No\nbudget."])
+    text = sp.juror_markdown(p, sp.score(p, "J", "codex", WorkerResult(0, True, answer=ans)))
+    assert text.startswith("**7.0 / 10** weighted total.\n\nfine")
+    assert "| Novelty | 8 | n-reason |" in text
+    assert "### Strengths\n- Clear | goal." in text and "- No budget." in text
+    raw = sp.juror_markdown(p, sp.score(p, "J", "codex", WorkerResult(0, True, answer="Great.")))
+    assert raw.startswith("Not scored: ") and raw.endswith("Great.")
+
+
+def test_a_watched_jury_fills_the_dashboard_and_returns_the_same_as_an_unwatched_one(
+    monkeypatch, isolated_dirs
+):
+    import swarm_watch
+
+    answers = [_answer(9, 7), _answer(3, 6)]
+    _write(
+        isolated_dirs,
+        "mine",
+        {
+            "kind": "jury",
+            "brief": "Judge it.",
+            "members": [{"role": r, "backend": "codex"} for r in ("Tech", "Skeptic")],
+            "rubric": [{"id": "novelty", "label": "Novelty"}, {"id": "clarity"}],
+        },
+    )
+
+    def worker(i, *a):
+        return WorkerResult(i, True, answer=answers[i], elapsed=1.0)
+
+    def watched(i, *a):
+        swarm_watch.worker_finish(i, "done", answers[i], 1.0)
+        return worker(i)
+
+    swarm_watch._RUNS.clear()
+    monkeypatch.setattr(swarm_watch, "open_window", lambda run: None)
+    monkeypatch.setattr(swarm, "_run_codex_worker_watched", watched)
+    monkeypatch.setattr(swarm, "_run_codex_worker", worker)
+    out = sp.run("mine", "An application.", watch=True)
+    snap = swarm_watch._snapshot()
+    assert snap["scores"]["rows"][0]["scores"] == [9.0, 3.0] and snap["scores"]["of"] == 2
+    assert [w["answer"][:8] for w in snap["workers"]] == ["**8.0 / ", "**4.5 / "]
+    assert out == sp.run("mine", "An application.")  # only the windows differ
+    swarm_watch._RUNS.clear()

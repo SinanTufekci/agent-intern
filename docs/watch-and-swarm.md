@@ -57,6 +57,13 @@ watched `grok_continue` or `opencode_continue` opens without history for the sam
   swarms at once work the same way: a dashboard each.
   If you closed the window, the next run opens a fresh one. Set **`AGY_WATCH_ALWAYS_NEW=1`**
   to force a new window every time.
+- **Stop button.** A run you no longer want can be ended from its window: press **Stop**, then
+  press it again within three seconds. The agent's whole process tree is killed, the window says
+  **Stopped**, and the host model is told that *you* ended the run and that it should not start it
+  again unless you ask. On a swarm's dashboard every unfinished card has its own button, and
+  **Stop all** ends the rest; a worker that had not started yet never does, and the others carry on.
+  Two things it does not do: files the agent had already changed stay changed, and **closing the
+  window does not stop the agent**. Cancelling the tool call in the host stops a watched run too.
 - **Access control.** The viewer is an HTTP server, and it serves your prompts, the answers, and
   the real commands the agents ran — so it binds `127.0.0.1` on an ephemeral port **and** requires
   two things on every request: a **loopback `Host` header** (which is what makes DNS rebinding
@@ -64,7 +71,9 @@ watched `grok_continue` or `opencode_continue` opens without history for the sam
   in the URL, which stops another local process or another user on a shared machine from simply
   connecting. The bridge puts the token in every URL it opens, so none of this is visible in
   normal use. Worth knowing because the server starts lazily but is never stopped: one
-  `watch=true` run leaves the port listening for the life of the MCP server.
+  `watch=true` run leaves the port listening for the life of the MCP server. **Stop** is the only
+  request that changes anything. It must be a `POST` that the browser marks as coming from the
+  viewer's own page, and it names the run it was shown, so a late click cannot end the next one.
 - **Chat layout & history.** Prompts render as chat bubbles labelled **Claude**, since the MCP
   client writes them. Long ones clamp to a few lines behind a **Show more / Show less** toggle.
   The agent's side carries its backend's logo, which also heads the window, and its answer
@@ -75,7 +84,8 @@ watched `grok_continue` or `opencode_continue` opens without history for the sam
   `cursor_continue` opens without visible history). The swarm's per-worker detail
   window uses the same chat design for its one task.
 - **Steps you can read at a glance.** The steps form a timeline, each with its time since the
-  start. A command shows a pulsing node and a spinner while it runs, then a **✓ with how long it
+  start. A tool that runs no shell command is shown with what it works on (`read_file src/app.py`,
+  on agy). A command shows a pulsing node and a spinner while it runs, then a **✓ with how long it
   took**, or a red **✗ with the error underneath**. That replaces the separate "command finished"
   line each command used to add. Commands an agent runs in parallel are each settled by their
   own result, whichever finishes first, wherever the backend's events carry a call id (agy,
@@ -83,15 +93,24 @@ watched `grok_continue` or `opencode_continue` opens without history for the sam
   commands never show as running.) A failed run leaves its timeline open and marks its answer card red.
 - **Progress, keyboard & copy.** The status chip in the header ticks live, next to the time budget
   (`Working · 14.1s / 3m00s`). The progress bar under it turns **amber past 75%** of the budget.
-  The window title leads with the state (● working, ✓ done, ✗ failed), so you can read it from
+  The window title leads with the state (● working, ✓ done, ✗ failed, ■ stopped), so you can read it from
   the taskbar. If the bridge goes away mid-run, the window says **Disconnected** and stops
-  pretending to work. Answers render as Markdown, including tables, block quotes, nested lists
-  and fenced code with a language label. Code blocks have their own **copy** button, and so does
-  the answer. A "jump to latest" badge appears if you scroll up.
+  pretending to work. Answers render as Markdown, including tables, block quotes, nested lists,
+  task lists with checkboxes and fenced code with a language label; prose that the model wrapped
+  at some column reads as one paragraph. Code blocks have their own **copy** button, and so does
+  the answer. While the agent works the window follows the newest step; when it finishes, the
+  window goes to the **start of the answer**. If you had scrolled away it leaves you there and
+  offers a "Jump to answer" badge instead ("Jump to latest" during the run).
+- **Light and dark.** The windows and the stats page follow your system's theme.
+- **Keyboard and screen readers.** Every control is a real button with a visible focus ring, a
+  screen reader hears when a run or a worker ends (not every tick of the clock), and the
+  animations stop if your system asks for reduced motion.
 - **Swarm dashboard.** One card per worker. The header counts workers by state (running,
-  queued, done, failed), its overall bar splits into done and failed, and its clock stops when the
-  last worker finishes. Each card shows the backend's logo, the prompt, a status chip with a live
-  clock, the latest step, a step count and a time bar that turns amber near the budget. An opencode
+  queued, done, failed, and stopped if you stopped any), its overall bar splits the same way, and
+  its clock stops when the last worker finishes. Each card shows the backend's logo, the prompt, a status chip with a live
+  clock, the latest step, a step count and a time bar that turns amber near the budget. A
+  finished card shows the first words of its answer, or enough of its error to read how to fix
+  it, and its bar stays at the share of the budget it used. An opencode
   card is measured against opencode's raised budget. Use **↑/↓** to select a worker and **↵** to
   open its detail window.
 - **Coarse, not token-level.** The backends flush their step stream in chunks, so you
@@ -208,7 +227,9 @@ preset_swarm(preset="jury", material="<the full pitch text>")
   left out of the table and shown below it with its raw answer.
 - **The result ends with instructions for Claude**: how to merge the answers, and to check the
   members' claims against the material rather than paste them back.
-- **`watch=true`** opens the dashboard with one card per member, captioned with its role.
+- **`watch=true`** opens the dashboard with one card per member, captioned with its role. A jury
+  also gets its **score table** there, filled in as jurors finish, with the same numbers and ⚠ marks
+  the host model receives; a juror's own window shows its verdict as text instead of JSON.
 
 ### Your own presets
 

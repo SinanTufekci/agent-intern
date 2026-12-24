@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 import pytest
@@ -2197,3 +2198,136 @@ def test_new_profile_is_tracked_and_removed_at_exit(monkeypatch, tmp_path):
     assert registered == [swarm_watch._cleanup_own_profiles]  # once, not per window
     swarm_watch._cleanup_own_profiles()
     assert not os.path.exists(prof) and swarm_watch._OWN_PROFILES == []
+
+
+# --------------------------------------------------------------------------
+# the dashboard's Stop buttons
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def hanging_codex(monkeypatch):
+    """Watched codex workers around real (python) children: a "hang" prompt runs until it is
+    killed, any other answers at once. Yields (prompts started, their processes)."""
+    prompts, procs = [], []
+
+    def streaming(prompt, *a, **k):
+        prompts.append(prompt)
+        if not prompt.startswith("hang"):
+            return f"answer {prompt}"
+        proc = proc_tree.popen(
+            [sys.executable, "-c", "import time; time.sleep(180)"],
+            start_new_session=os.name != "nt",  # kill_tree's POSIX branch needs its group
+        )
+        procs.append(proc)
+        proc.wait()
+        raise RuntimeError("codex exited -9")
+
+    monkeypatch.setattr("codex_bridge.run_codex_streaming", streaming)
+    monkeypatch.setattr(swarm_watch, "open_window", lambda run: None)
+    yield prompts, procs
+    for proc in procs:  # never leave a sleeper behind if an assert failed
+        if proc.poll() is None:
+            proc_tree.kill_tree(proc)
+
+
+def _swarm_in_thread(prompts, concurrency):
+    out = {}
+
+    def go():
+        tasks = [{"backend": "codex", "prompt": p} for p in prompts]
+        out["results"] = swarm.swarm_agents(tasks, concurrency, 120, watch=True)
+
+    thread = threading.Thread(target=go)
+    thread.start()
+    return thread, out
+
+
+def _until(check, seconds=30):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _statuses():
+    return [w["status"] for w in swarm_watch._snapshot("main")["workers"]]
+
+
+def test_stopping_workers_one_by_one_leaves_the_rest_of_the_swarm(hanging_codex):
+    prompts, procs = hanging_codex
+    thread, out = _swarm_in_thread(["hang", "never", "last"], 1)
+    assert _until(lambda: procs and _statuses()[0] == "working")
+    started = repr(swarm_watch._snapshot("main")["started"])
+    assert swarm_watch.stop_workers("main", started, 1) is True  # still queued
+    assert _statuses() == ["working", "stopped", "queued"]
+    assert swarm_watch.stop_workers("main", started, 1) is False  # nothing left to stop
+    assert swarm_watch.stop_workers("main", started, 0) is True  # at work
+    thread.join(60)
+    assert not thread.is_alive() and procs[0].poll() is not None
+
+    first, queued, last = out["results"]
+    assert prompts == ["hang", "last"]  # the queued one never reached its backend
+    assert not first.ok and first.error == f"{swarm._STOPPED}. {server.STOPPED_ADVICE}"
+    assert not queued.ok and queued.error == f"{swarm._STOPPED} before it began"
+    assert last.ok and last.answer == "answer last"
+    assert _statuses() == ["stopped", "stopped", "done"]
+
+
+def test_stop_all_ends_the_swarm_as_cancelled_not_failed(hanging_codex, monkeypatch):
+    prompts, procs = hanging_codex
+    flags = []
+    monkeypatch.setattr(swarm.stats, "note_flag", flags.append)
+    thread, out = _swarm_in_thread(["hang a", "hang b", "never"], 2)
+    assert _until(lambda: len(procs) == 2 and _statuses()[:2] == ["working"] * 2)
+    base = f"http://127.0.0.1:{swarm_watch.ensure_server()}"
+    started = repr(swarm_watch._snapshot("main")["started"])
+    path = f"{base}/stop?run=main&started={started}&k={server._WATCH_TOKEN}"
+
+    def post(url, **headers):
+        req = urllib.request.Request(url, method="POST", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    assert post(path) == 403 and post(path, Origin="http://evil.example") == 403
+    assert post(path.replace("k=", "k=x"), Origin=base) == 403
+    assert post(path.replace("started=", "started=9"), Origin=base) == 409
+    assert post(path + "&i=x", Origin=base) == 409
+    assert _statuses() == ["working", "working", "queued"]
+    assert post(path, Origin=base) == 204
+    thread.join(60)
+    assert not thread.is_alive() and all(p.poll() is not None for p in procs)
+    assert len(prompts) == 2 and _statuses() == ["stopped"] * 3
+    assert all("the user stopped this worker" in r.error for r in out["results"])
+    assert "cancelled" in flags
+
+
+def test_the_dashboard_state_stays_json_and_shows_answers_through_the_card():
+    run, cards = swarm_watch.init(["a", "b"], ["r"] * 2, 1.0, show=lambda i, t: f"{i}:{t.upper()}")
+    swarm_watch.worker_finish(cards[0], "done", "raw", 1.0)
+    swarm_watch.worker_finish(cards[1], "error", "raw", 1.0)  # an error is shown as it is
+    snap = swarm_watch._snapshot(run)
+    assert [w["answer"] for w in snap["workers"]] == ["0:RAW", "raw"]
+    assert "calls" not in snap and snap["scores"] is None
+    swarm_watch.set_scores(run, {"rows": []})
+    assert swarm_watch._snapshot(run)["scores"] == {"rows": []}
+
+
+def test_a_display_that_fails_costs_neither_the_answer_nor_the_swarm(monkeypatch):
+    monkeypatch.setattr("codex_bridge.run_codex_streaming", _codex_streaming)
+    monkeypatch.setattr(swarm_watch, "open_window", lambda run: None)
+
+    def boom(*a):
+        raise ValueError("bad view")
+
+    view = swarm.DashboardView(answer=boom, scores=boom)
+    (res,) = swarm.swarm_agents(
+        [{"backend": "codex", "prompt": "a|0"}], 1, 60, watch=True, view=view
+    )
+    assert res.ok and res.answer == "answer a"
+    assert swarm_watch._snapshot()["workers"][0]["answer"] == "answer a"

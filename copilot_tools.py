@@ -10,7 +10,6 @@ Import server, not this module: server resolves every name in __all__ as
 `server.<name>`, so callers written against server keep working.
 """
 
-import asyncio
 import time
 from typing import Optional
 
@@ -76,8 +75,12 @@ async def copilot_ask(
     ws = copilot_bridge.normalize_workspace(workspace)
     copilot_bridge.validate_sandbox(sandbox)  # fail fast with a clear message
     if watch:
-        return await asyncio.to_thread(
-            _run_copilot_watched, prompt, ws, sandbox, model, False, timeout_s
+        return await server._run_with_progress(
+            _run_copilot_watched,
+            (prompt, ws, sandbox, model, False, timeout_s),
+            ctx,
+            timeout_s,
+            label="copilot",
         )
     return await server._run_with_progress(
         copilot_bridge.run_copilot,
@@ -122,8 +125,12 @@ async def copilot_continue(
     ws = copilot_bridge.normalize_workspace(workspace)
     copilot_bridge.validate_sandbox(sandbox)
     if watch:
-        return await asyncio.to_thread(
-            _run_copilot_watched, prompt, ws, sandbox, None, True, timeout_s
+        return await server._run_with_progress(
+            _run_copilot_watched,
+            (prompt, ws, sandbox, None, True, timeout_s),
+            ctx,
+            timeout_s,
+            label="copilot",
         )
     return await server._run_with_progress(
         copilot_bridge.run_copilot,

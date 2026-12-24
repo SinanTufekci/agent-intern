@@ -37,6 +37,7 @@ import watch_ui
 _MAIN = "main"
 _WATCH_RUNS: dict[str, dict] = {}
 _WATCH_LOCK = threading.Lock()
+_WATCH_CALLS: dict[str, proc_tree.Call] = {}  # run id -> the tool call Stop ends
 _WATCH_SERVER: Optional[tuple] = None  # (httpd, port, thread) singleton
 _VIEWER_ALIVE_S = 4.0  # a /events poll within this window means a viewer is still open
 
@@ -47,7 +48,7 @@ def _watch_state(rid, title, start, timeout, backend, prompt, history, last_poll
         "title": title,  # short single-line caption (first prompt line, ≤200 chars)
         "prompt": prompt or title,  # the FULL untruncated prompt, shown in the bubble
         "history": list(history or []),  # prior turns (continue mode); [] for a fresh ask
-        "status": "working",  # working | done | error
+        "status": "working",  # working | done | error | stopped
         "started": start,
         "elapsed": 0.0,
         "timeout": timeout,  # this run's timeout_s, for the time progress bar
@@ -57,6 +58,7 @@ def _watch_state(rid, title, start, timeout, backend, prompt, history, last_poll
         "backend": backend,  # "agy" | "codex" | "copilot" (shown in the header)
         "model": model or "",  # shown next to the backend; "" when not known
         "last_poll": last_poll,  # last /events poll time (0 = never); drives window reuse
+        "can_stop": False,  # whether the page offers a Stop button (see _watch_stop)
     }
 
 
@@ -81,10 +83,11 @@ def _watch_evict_locked(now: float) -> None:
     stale = [
         r
         for r, s in _WATCH_RUNS.items()
-        if r != _MAIN and s["status"] in ("done", "error") and now - s["last_poll"] > 60
+        if r != _MAIN and s["status"] != "working" and now - s["last_poll"] > 60
     ]
     for rid in stale:
         _WATCH_RUNS.pop(rid, None)
+        _WATCH_CALLS.pop(rid, None)
 
 
 def _watch_begin(
@@ -98,7 +101,11 @@ def _watch_begin(
 ) -> str:
     """Start a watched run and return its id. Reuses the "main" slot for the common
     sequential case; a run that begins while "main" is still working gets a fresh id
-    (and its own window) so concurrent runs never clobber each other's window."""
+    (and its own window) so concurrent runs never clobber each other's window.
+
+    The tool call this runs in (proc_tree.CURRENT_CALL) is what the window's Stop button
+    ends; without one, as in a direct call from a test, the page shows no button."""
+    call = proc_tree.CURRENT_CALL.get()
     with _WATCH_LOCK:
         _watch_evict_locked(start)
         main = _WATCH_RUNS.get(_MAIN)
@@ -110,6 +117,10 @@ def _watch_begin(
         _WATCH_RUNS[rid] = _watch_state(
             rid, title, start, timeout, backend, prompt, history, last_poll, model
         )
+        _WATCH_CALLS.pop(rid, None)
+        if call is not None:
+            _WATCH_CALLS[rid] = call
+            _WATCH_RUNS[rid]["can_stop"] = True
         return rid
 
 
@@ -147,10 +158,45 @@ def _watch_append(rid: str, events: list[dict]) -> None:
             st["elapsed"] = round(time.time() - st["started"], 1)
 
 
+def _ended_early(call: Optional[proc_tree.Call], what: str) -> Optional[str]:
+    """What a window says about a run that was stopped or cancelled instead of failing on
+    its own, or None. `what` is "agent" or "worker"."""
+    if call is None or not call.is_cancelled():
+        return None
+    if call.stopped:
+        return f"You stopped this {what}. Files it had already changed stay changed."
+    return f"The app that asked for this run cancelled it, so the {what} was stopped."
+
+
+def _same_start(claimed: str, started: float) -> bool:
+    """Whether a Stop request names the run shown in its window. A slot is reused by the
+    next run, and a click must not end a run the user has not seen yet."""
+    try:
+        return float(claimed) == started
+    except ValueError:
+        return False
+
+
+def _watch_stop(rid: str, started: str) -> bool:
+    """Stop the agent of run `rid`, if it is still the run that began at `started` and is
+    still working. The runner then ends the run as "stopped" through _watch_finish."""
+    with _WATCH_LOCK:
+        st, call = _WATCH_RUNS.get(rid), _WATCH_CALLS.get(rid)
+        if st is None or call is None or st["status"] != "working":
+            return False
+        if not _same_start(started, st["started"]):
+            return False
+    proc_tree.stop_call(call)
+    return True
+
+
 def _watch_finish(rid: str, status: str, answer: str, elapsed: float) -> None:
     with _WATCH_LOCK:
         st = _WATCH_RUNS.get(rid)
         if st is not None:
+            early = _ended_early(_WATCH_CALLS.get(rid), "agent") if status == "error" else None
+            if early:
+                status, answer = "stopped", early
             st["status"] = status
             st["answer"] = answer
             st["elapsed"] = round(elapsed, 1)
@@ -217,6 +263,18 @@ def _watch_authorized(host_header: Optional[str], path: str) -> bool:
     return hmac.compare_digest(token, _WATCH_TOKEN)
 
 
+def _watch_same_origin(headers) -> bool:
+    """Whether a POST came from one of our own pages. The token already keeps strangers
+    out; this also refuses a page elsewhere that got hold of a watch URL. Browsers say where
+    a POST comes from in Sec-Fetch-Site, older ones in Origin."""
+    from urllib.parse import urlparse
+
+    if headers.get("Sec-Fetch-Site") == "same-origin":
+        return True
+    origin = headers.get("Origin")
+    return bool(origin) and urlparse(origin).netloc == (headers.get("Host") or "").strip()
+
+
 def _watch_url(port: int, rid: str) -> str:
     """The viewer URL for `rid`, carrying the token the server requires."""
     return f"http://127.0.0.1:{port}/?id={rid}&k={_WATCH_TOKEN}"
@@ -225,6 +283,24 @@ def _watch_url(port: int, rid: str) -> str:
 def _watch_image_allowed(path: str) -> bool:
     with _WATCH_LOCK:
         return bool(path) and any(s["image"] == path for s in _WATCH_RUNS.values())
+
+
+def _tool_line(name: str, params: dict, cwd: str) -> str:
+    """A tool step as one line: its name and what it works on ("read_file src/app.py").
+
+    The target is the first string parameter whose name says it is a path, a search or an
+    address. Other parameters (a file's new content, a note to the user) are left out."""
+    for key, value in params.items() if isinstance(params, dict) else ():
+        if not str(key).lower().endswith(("path", "file", "pattern", "query", "url", "uri")):
+            continue
+        if not isinstance(value, str) or not value.strip():
+            continue
+        value = value.strip().splitlines()[0]
+        root = os.path.join(os.path.normcase(cwd), "") if cwd else ""
+        if root and os.path.normcase(value).startswith(root):
+            value = value[len(root) :]
+        return f"{name} {value}".strip()
+    return name
 
 
 class _StreamWatch:
@@ -241,6 +317,9 @@ class _StreamWatch:
       {"event":"step_update","step_update":{conversation_id,step_index,state,
           step_type,tool_name?,text_delta?,tool_info?{name,parameters,output},…}}
       {"event":"result","result":{conversation_id,status,response,usage,…}}
+
+    A tool that runs no shell command names its target in `parameters` instead, e.g.
+    read_file's {"Path": …} (agy 1.6.4); _tool_line shows both, relative to init's cwd.
 
     `state` is ACTIVE then DONE for a given step_index. agent_response text arrives
     as INCREMENTAL `text_delta` fragments that must be concatenated per step (the
@@ -262,6 +341,7 @@ class _StreamWatch:
         self.conv_id: Optional[str] = None
         self.result: Optional[dict] = None
         self.saw_event = False  # any well-formed event at all (i.e. agy honoured the flag)
+        self._cwd = ""  # from init; tool paths are shown relative to it
 
     def _emit(self, kind: str, text: str, step: Optional[int] = None) -> None:
         if not text:
@@ -296,6 +376,8 @@ class _StreamWatch:
                 if result.get("conversation_id"):
                     self.conv_id = result["conversation_id"]
             return
+        if kind == "init" and isinstance(event.get("init"), dict):
+            self._cwd = str(event["init"].get("cwd") or "")
         if kind != "step_update":
             return
 
@@ -319,7 +401,8 @@ class _StreamWatch:
             info = step.get("tool_info") or {}
             params = info.get("parameters") or {}
             if state == "ACTIVE":
-                cmd = params.get("CommandLine") or info.get("name") or step.get("tool_name") or ""
+                name = info.get("name") or step.get("tool_name") or ""
+                cmd = params.get("CommandLine") or _tool_line(name, params, self._cwd)
                 self._emit("command", str(cmd)[:200], idx)
             elif state == "DONE":
                 self._emit("result", "command finished", idx)
@@ -376,6 +459,7 @@ document.addEventListener("keydown",e=>{
 });
 const RID=Q.get("id")||"main";
 let started=null,seen=0,fin=false,fails=0;
+initStop("Stop this agent",()=>"/stop?id="+encodeURIComponent(RID)+"&started="+started+"&k="+K);
 function rebuild(s,back){
  resetChat();seen=0;fin=false;
  if(s.status==="idle"){emptyState("Waiting for a watched run…");return;}
@@ -384,12 +468,6 @@ function rebuild(s,back){
  }
  userBubble(s.prompt||s.title||"","Claude");
  newTrace(back==="codex");
-}
-function finish(s,back){
- fin=true;finishTrace(s.status);
- if(s.image)imageCard("/image?k="+K+"&p="+encodeURIComponent(s.image));
- const err=s.status==="error",meta=back+" · "+fmtS(s.elapsed);
- if(s.answer)botCard(s.answer,err?"Failed":"Answer",{copy:!err,err:err,meta:meta});
 }
 async function tick(){
  let s=null;
@@ -408,16 +486,16 @@ async function tick(){
   else{
    for(let i=seen;i<s.events.length;i++)addStep(s.events[i]);
    seen=s.events.length;
-   if(s.status!=="working"){if(!fin)finish(s,back);setState(s.status,{elapsed:s.elapsed});}
-   else setState("working",{start:s.started,timeout:s.timeout,elapsed:s.elapsed});
+   if(s.status!=="working"){if(!fin){fin=true;showResult(s,back);}setState(s.status,{elapsed:s.elapsed});}
+   else setState("working",{start:s.started,timeout:s.timeout,elapsed:s.elapsed,stop:s.can_stop});
   }
  }
  setTimeout(tick,fin?1500:fails>=3?2000:400);
 }
 tick();
 """,
-    css=".hint{position:fixed;bottom:10px;right:14px;color:var(--tx3);font-size:11px;"
-    "pointer-events:none;user-select:none}",
+    css=".hint{position:fixed;bottom:8px;right:10px;padding:2px 6px;border-radius:7px;"
+    "background:var(--glass);color:var(--tx3);font-size:11px;pointer-events:none;user-select:none}",
     body="<div class='hint'><kbd>Esc</kbd> to close</div>",
 )
 
@@ -515,6 +593,25 @@ def _ensure_watch_server() -> int:
                     self.end_headers()
             else:
                 self._send(_watch_html().encode("utf-8"), "text/html; charset=utf-8")
+
+        def do_POST(self):  # noqa: N802 (http.server API)
+            # The one request that changes anything: /stop, from the page's Stop button.
+            from urllib.parse import parse_qs, urlparse
+
+            url = urlparse(self.path)
+            q = parse_qs(url.query)
+            if not (
+                _watch_authorized(self.headers.get("Host"), self.path)
+                and _watch_same_origin(self.headers)
+            ):
+                code = 403
+            elif url.path != "/stop":
+                code = 404
+            else:
+                rid, started = q.get("id", [""])[0], q.get("started", [""])[0]
+                code = 204 if _watch_stop(rid, started) else 409
+            self.send_response(code)
+            self.end_headers()
 
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     port = httpd.server_address[1]

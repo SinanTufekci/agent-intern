@@ -10,7 +10,6 @@ Import server, not this module: server resolves every name in __all__ as
 `server.<name>`, so callers written against server keep working.
 """
 
-import asyncio
 import time
 from typing import Optional
 
@@ -81,8 +80,12 @@ async def codex_ask(
     codex_bridge.validate_sandbox(sandbox)  # fail fast with a clear message
     effort = codex_bridge.validate_effort(effort)
     if watch:
-        return await asyncio.to_thread(
-            _run_codex_watched, prompt, ws, sandbox, model, False, timeout_s, effort
+        return await server._run_with_progress(
+            _run_codex_watched,
+            (prompt, ws, sandbox, model, False, timeout_s, effort),
+            ctx,
+            timeout_s,
+            label="codex",
         )
     return await server._run_with_progress(
         codex_bridge.run_codex,
@@ -127,15 +130,12 @@ async def codex_continue(
     ws = codex_bridge.normalize_workspace(workspace)
     effort = codex_bridge.validate_effort(effort)
     if watch:
-        return await asyncio.to_thread(
+        return await server._run_with_progress(
             _run_codex_watched,
-            prompt,
-            ws,
-            codex_bridge.DEFAULT_SANDBOX,
-            None,
-            True,
+            (prompt, ws, codex_bridge.DEFAULT_SANDBOX, None, True, timeout_s, effort),
+            ctx,
             timeout_s,
-            effort,
+            label="codex",
         )
     return await server._run_with_progress(
         codex_bridge.run_codex,

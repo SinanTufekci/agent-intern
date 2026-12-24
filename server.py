@@ -3165,6 +3165,13 @@ def _run_agy(
                 time.sleep(_RESPONSE_POLL_INTERVAL_S)
 
 
+# What the host model is told when the user pressed Stop in a watch window.
+STOPPED_ADVICE = (
+    "Files it had already changed stay changed. Do not start it again unless the user asks."
+)
+STOPPED_LATE = "The user pressed Stop on this run, so the answer below may be cut short."
+
+
 async def _run_with_progress(
     run_fn, args: tuple, ctx: "Optional[Context]", timeout_s: int, label: str = "agy"
 ) -> str:
@@ -3184,9 +3191,11 @@ async def _run_with_progress(
     task alone would leave the worker thread and its CLI running to their timeout.
     The call is made proc_tree.CURRENT_CALL before the thread starts, and
     asyncio.to_thread copies the context, so proc_tree.popen files each process
-    under it.
+    under it. A watched run goes through here too: its window's Stop button ends the
+    same call (watch_server._watch_stop), and the caller is told who ended it.
     """
     call = proc_tree.Call()
+    began = time.monotonic()
     token = proc_tree.CURRENT_CALL.set(call)
     try:
         task = asyncio.ensure_future(asyncio.to_thread(run_fn, *args))
@@ -3206,12 +3215,23 @@ async def _run_with_progress(
                     )
                 except Exception:  # noqa: BLE001 — progress is cosmetic; never break the run
                     pass
-        return await task  # re-raises any error from the worker thread
+        answer = await task  # re-raises any error from the worker thread
     except asyncio.CancelledError:
         # Off the event loop (wait=False): taskkill can take seconds.
         n = proc_tree.cancel_call(call, wait=False)
         log.info("%s call cancelled; stopping %d agent process tree(s)", label, n)
         raise
+    except Exception as e:
+        if not call.stopped:
+            raise
+        stats.note_flag("cancelled")
+        raise RuntimeError(
+            f"The user stopped this {label} run from its watch window after "
+            f"{time.monotonic() - began:.0f}s, so there is no answer. {STOPPED_ADVICE}"
+        ) from e
+    if call.stopped:  # it finished, or left something readable, while being stopped
+        return f"[agent-intern] {STOPPED_LATE}\n\n{answer}"
+    return answer
 
 
 def _existing_conv_names() -> set[str]:

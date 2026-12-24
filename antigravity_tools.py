@@ -10,7 +10,6 @@ Import server, not this module: server resolves every name in __all__ as
 `server.<name>`, so callers written against server keep working.
 """
 
-import asyncio
 import functools
 import os
 import time
@@ -103,8 +102,11 @@ async def antigravity_ask(
         server._check_schema_support()
         schema_text = server._normalize_json_schema(schema)
     if watch:
-        return await asyncio.to_thread(
-            server._run_agy_watched, prompt, ws, False, timeout_s, model, plan, schema_text
+        return await server._run_with_progress(
+            server._run_agy_watched,
+            (prompt, ws, False, timeout_s, model, plan, schema_text),
+            ctx,
+            timeout_s,
         )
     return await server._run_with_progress(
         server._run_agy, (prompt, ws, False, timeout_s, model, plan, schema_text), ctx, timeout_s
@@ -168,8 +170,11 @@ async def antigravity_continue(
         server._check_schema_support()
         schema_text = server._normalize_json_schema(schema)
     if watch:
-        return await asyncio.to_thread(
-            server._run_agy_watched, prompt, ws, True, timeout_s, model, plan, schema_text
+        return await server._run_with_progress(
+            server._run_agy_watched,
+            (prompt, ws, True, timeout_s, model, plan, schema_text),
+            ctx,
+            timeout_s,
         )
     return await server._run_with_progress(
         server._run_agy, (prompt, ws, True, timeout_s, model, plan, schema_text), ctx, timeout_s
@@ -216,8 +221,11 @@ async def antigravity_image(
     os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
     wrapped = server._wrap_image_prompt(prompt, target)
     if watch:
-        return await asyncio.to_thread(
-            server._run_agy_image_watched, wrapped, target, ws, timeout_s, prompt
+        return await server._run_with_progress(
+            server._run_agy_image_watched,
+            (wrapped, target, ws, timeout_s, prompt),
+            ctx,
+            timeout_s,
         )
 
     start = time.time()

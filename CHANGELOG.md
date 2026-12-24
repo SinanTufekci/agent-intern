@@ -10,6 +10,38 @@ human-facing summary.
 
 ## [Unreleased]
 
+### Added
+
+- **Stop button in the watch windows.** Press it twice to end the agent you are watching. A swarm's
+  dashboard has one per unfinished worker and a **Stop all**; the other workers carry on, and one that
+  had not started never does. The host model is told that you stopped the run, not that it crashed,
+  and `agent_stats` counts it as cancelled rather than failed. Files the agent had already changed
+  stay changed.
+- **Jury score table on the dashboard.** A watched `jury` preset shows each criterion's scores, mean
+  and spread as jurors finish, with a ⚠ where they disagree. A juror's own window shows its verdict
+  as text instead of JSON.
+- **Light theme.** The watch windows, the swarm dashboard and the stats page follow the system's theme.
+- **Keyboard and screen reader support.** Cards, timelines and "Show more" are real buttons with a
+  visible focus ring, the end of a run is announced, and animations stop under "reduce motion".
+
+### Changed
+
+- **A finished run opens at the start of its answer**, not at the bottom of the page. If you had
+  scrolled away, the window stays where you are and offers "Jump to answer".
+- **Dashboard cards say more once a worker ends:** the first words of the answer instead of a raw
+  `## Summary`, enough of an error to reach the line that says how to fix it, and a bar that stays at the
+  share of the time budget used.
+- **Markdown in the windows:** prose the model wrapped at some column is one paragraph again, task
+  lists have checkboxes, and table alignment, escaped pipes and nested code fences are respected.
+- **agy's tool steps name their target**, e.g. `read_file src/app.py` instead of `read_file`.
+
+### Fixed
+
+- **Cancelling a watched call in the host now stops its agent.** With `watch=true`, every single-run tool
+  (`*_ask`, `*_continue`, `antigravity_image`) left the agent running to its timeout, still spending
+  quota and editing files. Unwatched calls and swarms were not affected.
+- The faintest text in the windows was below the WCAG AA contrast; it now reaches 4.5:1 in both themes.
+
 ## [0.41.2] - 2026-12-24
 
 ### Fixed

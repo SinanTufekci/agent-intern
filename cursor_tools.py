@@ -10,7 +10,6 @@ Import server, not this module: server resolves every name in __all__ as
 `server.<name>`, so callers written against server keep working.
 """
 
-import asyncio
 import time
 from typing import Optional
 
@@ -79,8 +78,12 @@ async def cursor_ask(
     cursor_bridge.validate_sandbox(sandbox)  # fail fast with a clear message
     cursor_bridge.validate_model(model)  # fail fast on a typo (cursor models)
     if watch:
-        return await asyncio.to_thread(
-            _run_cursor_watched, prompt, ws, sandbox, model, False, timeout_s
+        return await server._run_with_progress(
+            _run_cursor_watched,
+            (prompt, ws, sandbox, model, False, timeout_s),
+            ctx,
+            timeout_s,
+            label="cursor",
         )
     return await server._run_with_progress(
         cursor_bridge.run_cursor,
@@ -125,8 +128,12 @@ async def cursor_continue(
     ws = cursor_bridge.normalize_workspace(workspace)
     cursor_bridge.validate_sandbox(sandbox)
     if watch:
-        return await asyncio.to_thread(
-            _run_cursor_watched, prompt, ws, sandbox, None, True, timeout_s
+        return await server._run_with_progress(
+            _run_cursor_watched,
+            (prompt, ws, sandbox, None, True, timeout_s),
+            ctx,
+            timeout_s,
+            label="cursor",
         )
     return await server._run_with_progress(
         cursor_bridge.run_cursor,
