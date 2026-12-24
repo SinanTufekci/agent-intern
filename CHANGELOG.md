@@ -10,6 +10,36 @@ human-facing summary.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Grok Build: cancelled turns no longer return pre-tool narration as a successful answer**
+  ([#15](https://github.com/SinanTufekci/agent-intern/issues/15)). On Windows, `grok 1.0.116` has
+  no OS sandbox enforcement, so under `sandbox="workspace-write"` it turns `--always-approve` off,
+  refuses headless edits, and exits 0 with `stopReason: "cancelled"` while `text` still holds the
+  model's narration (*"I'll replace BEFORE with AFTER..."*). Both `--output-format json` and
+  `streaming-json` now raise an error on `stopReason="cancelled"` (and `is_error`), surfacing
+  grok's stderr and the Windows `workspace-write` caveat, and do not pin the cancelled session.
+- **Grok Build: `grok_status` and `doctor` retry once on a cold-start `"not authenticated"`
+  response** ([#15](https://github.com/SinanTufekci/agent-intern/issues/15)). The first cold
+  `grok models` call can print `You are not authenticated.` while the OAuth session refreshes, then
+  immediately succeed on the next call; `auth_status()` now retries once before reporting the
+  backend unusable.
+
+### Security
+
+- **Grok Build: isolate foreign host config and block MCP tools under `read-only`**
+  ([#15](https://github.com/SinanTufekci/agent-intern/issues/15)). Every grok run now sets
+  `GROK_{CLAUDE,CURSOR}_{SKILLS,RULES,AGENTS,MCPS,HOOKS,SESSIONS}_ENABLED=false` so it does not
+  inherit `~/.claude.json` MCP servers or user-scoped Claude/Cursor skills/hooks, and `read-only`
+  passes `--deny MCPTool(*)` to block MCP tool calls (parses on grok 1.0.3 and 1.0.116).
+
+### Docs
+
+- **Grok Build: record the first live community verification on `grok 1.0.116 / Windows`**
+  ([#15](https://github.com/SinanTufekci/agent-intern/issues/15), thanks to `@nickprignano`),
+  update the example default model from `grok-4.5` to `grok-4.7`, and document the Windows
+  `workspace-write` limitation.
+
 ## [0.41.0] - 2026-11-30
 
 ### Changed

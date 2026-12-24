@@ -161,22 +161,30 @@ For a **hard** read-only boundary, prefer `codex_ask`.
 
 `grok -p` runs headless with `--always-approve` (its headless mode does not auto-approve on its own,
 and nothing is there to answer a prompt). Its `sandbox` maps to grok's OS profile **plus** a tool
-allowlist:
+allowlist and MCP deny rule:
 
 - **`read-only`** (default) — `--sandbox read-only` + `--tools read_file,list_dir,grep,glob,web_search,web_fetch`
-  + `--no-subagents`.
-- **`workspace-write`** — `--sandbox workspace`: writes confined to the workspace, `~/.grok`, temp.
+  + `--deny MCPTool(*)` + `--no-subagents`.
+- **`workspace-write`** — `--sandbox workspace`: writes confined to the workspace, `~/.grok`, temp
+  on Linux/macOS. On Windows, grok cannot enforce the profile and disables `--always-approve`, so
+  headless edits cancel (`stopReason: "cancelled"`, raised as an error).
 - **`danger-full-access`** — `--sandbox off`. Avoid.
 
-The profile is enforced by **Landlock (Linux ≥ 5.13)** and **Seatbelt (macOS)**. On **Windows there is
-no mechanism**, and per xAI's docs grok "logs a warning and continues without enforcement" — so on
-Windows the only thing standing between `read-only` and your disk is the agent-enforced tool
-allowlist. Treat Windows `read-only` as best-effort (Copilot/Cursor tier), not as a jail. The bridge
-uses an allowlist rather than a denylist so that a future grok with a new write tool fails safe; note
-that MCP meta-tools remain available under an allowlist regardless.
+Every run also sets `GROK_{CLAUDE,CURSOR}_{SKILLS,RULES,AGENTS,MCPS,HOOKS,SESSIONS}_ENABLED=false`
+so grok does not inherit `~/.claude.json` MCP servers or user-scoped Claude/Cursor skills and hooks
+([#15](https://github.com/SinanTufekci/agent-intern/issues/15)).
 
-⚠️ This backend is [unverified](backends.md#experimental-backends) — including these sandbox claims, which could
-not be exercised, because grok checks **auth before it validates `--sandbox`**.
+The OS profile is enforced by **Landlock (Linux ≥ 5.13)** and **Seatbelt (macOS)**. On **Windows
+there is no OS mechanism**: `read-only` was confirmed live on `grok 1.0.116 / Windows` to refuse
+file edits via the agent-enforced tool allowlist (treat Windows `read-only` as best-effort,
+Copilot/Cursor tier, not as a jail), while `workspace-write` edits fail because grok refuses to
+auto-approve without sandbox enforcement. The bridge uses an allowlist rather than a denylist so
+that a future grok with a new write tool fails safe, and pairs it with `--deny MCPTool(*)` to block
+MCP tool calls in `read-only`.
+
+⚠️ Still [experimental](backends.md#experimental-backends): `read-only` was community-verified on
+`grok 1.0.116 / Windows` (#15), while Linux/macOS OS sandbox enforcement and the new `--deny MCPTool(*)`
+/ compat-env hardening have not yet been live-tested.
 
 ### opencode — agent-enforced, but the same everywhere
 

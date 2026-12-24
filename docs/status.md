@@ -6,6 +6,37 @@ Version-by-version compatibility notes: what changed upstream, what the bridge d
 
 ## Status & caveats
 
+- 🧪 **Grok Build: first live authenticated verification on grok 1.0.116 / Windows — two bugs fixed
+  and read-only hardened** ([#15](https://github.com/SinanTufekci/agent-intern/issues/15), reported
+  by `@nickprignano`). Exercised directly through `grok_bridge` on Windows 11 with `grok.com` OAuth
+  (`XAI_API_KEY` unset): a fresh `read-only` ask returned a real answer and `sessionId` UUID;
+  `-r <sessionId>` continue and the `-c` restart fallback both preserved context; `-m grok-4.7`
+  was accepted (the live default moved from `grok-4.5` on 1.0.3 to `grok-4.7` on 1.0.116);
+  `read-only` refused to edit a file on Windows; `run_grok_streaming` parsed the `streaming-json`
+  stream (`text`, `thought`, `end` with `sessionId` and `stopReason`); and two concurrent
+  `run_grok(..., pin=False)` workers answered without lock errors. **Two bugs found and fixed:**
+  - **Windows `sandbox="workspace-write"` failed silently.** On Windows `grok 1.0.116` has no OS
+    sandbox enforcement, so when asked for `--sandbox workspace` it turns `--always-approve` off,
+    refuses the headless Edit call, and exits 0 with `stopReason: "cancelled"` while `text` still
+    holds the model's pre-tool narration (*"I'll replace BEFORE with AFTER..."*), leaving the file
+    untouched. `_parse_result` and `run_grok_streaming` now raise on `stopReason="cancelled"` (and
+    `is_error`/`isError`) instead of returning narration as success, surfacing grok's stderr and
+    explaining the Windows `workspace-write` limitation.
+  - **Cold-start `grok models` false negative in `doctor` / `grok_status`.** Twice in one day, the
+    first cold `grok models` call printed `You are not authenticated.` while the immediate follow-up
+    printed `You are logged in with grok.com.`. `auth_status()` now retries once before reporting
+    the backend logged out.
+  **Hardened for `read-only`:** the report confirmed that `grok` inherited MCP servers from
+  `~/.claude.json` and user-scoped skills. `_env()` now exports
+  `GROK_{CLAUDE,CURSOR}_{SKILLS,RULES,AGENTS,MCPS,HOOKS,SESSIONS}_ENABLED=false` (ignored by older
+  grok releases) and `read-only` passes `--deny MCPTool(*)` (confirmed to parse on grok 1.0.3 as
+  well as 1.0.116; avoids `--deny Read`, which breaks `search_tool`). **Still not verified live:**
+  Linux/macOS OS sandbox, `workspace-write` editing a file, the MCP `watch=true` UI and
+  `agent_swarm` wrapper, and a live re-run after the #15 fixes above (so Grok stays marked
+  experimental until those are confirmed). Note on model/effort drift: `grok-4.7` defaults to
+  `reasoning_effort: high` (`--reasoning-effort medium` finished reliably on long read-only tasks),
+  and `glob` is no longer in `available_commands.tools` (kept in `--tools` for 1.0.3 compatibility;
+  accepted without warning on 1.0.116).
 - 🐛 **Long Antigravity calls: timeouts that returned nothing, a default below the average call —
   fixed in 0.41.0** ([#14](https://github.com/SinanTufekci/agent-intern/issues/14)). The reporter's
   `agent_stats` showed antigravity calls averaging 211 s against a 180 s default `timeout_s`, and a

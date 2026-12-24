@@ -65,11 +65,11 @@ Cursor CLI and opencode.
 | `claude_continue(prompt, workspace?, sandbox?="read-only", timeout_s?=180, watch?=false, effort?)` | Continue the Claude Code session **rooted at `workspace`** (the one the last `claude_ask` there started; after a server restart, the newest Claude Code session in that workspace). `sandbox` applies to this turn, so you can analyse read-only and then continue with `workspace-write` to apply the fix. |
 | `claude_status()` | Setup diagnostics: **the bridge's own version + whether a newer release is available**, the claude version (2.1.259 or newer is needed) and how you're signed in (method, plan, login expiry; never your e-mail or organisation), and the `backends` row. Spends no quota. There is no usage or limits row, since no free way to read it exists: a run that hits the plan's limit says so in its error. |
 
-### 🧪 Grok Build *(experimental — [unverified](backends.md#experimental-backends))*
+### 🧪 Grok Build *(experimental — [community-verified on Windows](backends.md#experimental-backends))*
 
 | Tool | Purpose |
 |---|---|
-| `grok_ask(prompt, workspace?, sandbox?="read-only", model?, timeout_s?=180, watch?=false)` | Start a **new** Grok session. `sandbox` maps to grok's `--sandbox` profile plus a tool allowlist — a **real OS boundary on Linux/macOS only** (see [Grok bridge](backends.md#grok-bridge)); `model` selects the model (`-m`, validated against `grok models`). `watch=true` opens the live view, streaming grok's steps from its `--output-format streaming-json` event stream. |
+| `grok_ask(prompt, workspace?, sandbox?="read-only", model?, timeout_s?=180, watch?=false)` | Start a **new** Grok session. `sandbox` maps to grok's `--sandbox` profile plus a tool allowlist and `--deny MCPTool(*)` — a **real OS boundary on Linux/macOS only** (on Windows, `workspace-write` edits cancel headlessly; see [Grok bridge](backends.md#grok-bridge)); `model` selects the model (`-m`, validated against `grok models`). `watch=true` opens the live view, streaming grok's steps from its `--output-format streaming-json` event stream. |
 | `grok_continue(prompt, workspace?, sandbox?="read-only", timeout_s?=180, watch?=false)` | Continue the Grok session **rooted at `workspace`** — resumes the exact session id grok returned (`-r`), falling back to grok's own "most recent session for this cwd" (`-c`) after a restart. `sandbox` applies here too. `watch=true` opens the live view. |
 | `grok_status()` | Setup diagnostics: **the bridge's own version + whether a newer release is available**, plus grok version, auth state, and the model list — the last two both from `grok models`, which answers even while logged out. Spends no quota. |
 

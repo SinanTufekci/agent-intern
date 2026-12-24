@@ -381,7 +381,7 @@ criterion."</i> None did.</sub>
 | ✳️ **Cursor** | the widest model menu — GPT, Claude, Grok, Composer | ⚠️ agent-enforced | a Cursor plan |
 | 🧩 **opencode** | working with no subscription (free models, no account) | ⚠️ agent-enforced, identical on every OS; on 2.x `workspace-write` doesn't confine shell commands | nothing |
 | 🔶 **Claude Code** (Anthropic) | a second Claude, for hosts other than Claude Code | ⚠️ agent-enforced, no OS boundary for file edits; `workspace-write` edits files but runs no shell | a Claude plan or `ANTHROPIC_API_KEY` |
-| 🧪 **Grok Build** (xAI) | *experimental — unverified* | ✅ on Linux/macOS only | SuperGrok / X Premium+ |
+| 🧪 **Grok Build** (xAI) | *experimental — community-verified on Windows* | ✅ on Linux/macOS only (`workspace-write` edits cancel on Windows) | SuperGrok / X Premium+ |
 | 🌙 **Kimi Code** (Moonshot) | *experimental — unverified* | ❌ none | a Kimi plan |
 | 🎼 **Muse Code** (Meta) | *experimental — pipeline verified offline, real model not* | ⚠️ read-only switches write/shell/web tools off; OS sandbox for writes | a Muse plan or `META_API_KEY` |
 
@@ -417,12 +417,12 @@ opencode 2.2.5** (1.x also supported) **· claude 2.1.319**. These CLIs update t
 changed upstream and what the bridge does about it.
 
 > [!IMPORTANT]
-> **Have a Grok, Kimi or Muse subscription?** No real model has ever answered through those three,
-> because I don't have any of the plans. Everything up to each CLI's auth wall is verified live — for
-> Muse, the whole pipeline, through its built-in offline echo provider — but a real answer is not. One
+> **Have a Grok (Linux/macOS), Kimi or Muse subscription?** Grok Build has its first live community
+> verification on Windows (`grok 1.0.116`, [#15](https://github.com/SinanTufekci/agent-intern/issues/15)),
+> while its Linux/macOS OS sandbox and real-model answers for Kimi and Muse remain unverified
+> (Muse's pipeline is exercised offline through its echo provider). One
 > [verification issue](https://github.com/SinanTufekci/agent-intern/issues/new?template=backend_verification.yml)
-> — about a minute: call `grok_ask("say hi")` or `muse_ask("say hi")` — is the most useful
-> contribution you can make.
+> — about a minute — is the most useful contribution you can make.
 > [Details →](https://github.com/SinanTufekci/agent-intern/blob/main/docs/backends.md#experimental-backends)
 
 ## How it works

@@ -31,8 +31,9 @@ __all__ = [
 
 
 # ============================================================ Grok tools
-# EXPERIMENTAL — see grok_bridge's module docstring. The flag surface below is
-# live-verified on grok 1.0.3; the ANSWER path behind grok's auth wall is not.
+# EXPERIMENTAL — community-verified on grok 1.0.116 / Windows (#15) for ask,
+# continue, read-only and streaming; workspace-write edits cancel on Windows and
+# Linux/macOS OS sandbox is still unverified.
 @server.mcp.tool(
     annotations={
         "title": "Ask Grok Build (new session) [experimental]",
@@ -51,25 +52,22 @@ async def grok_ask(
     ctx: Optional[Context] = None,
 ) -> str:
     """Best for agentic coding on a SuperGrok / X Premium+ plan (`grok -p`), in a NEW
-    session. EXPERIMENTAL: never completed an authenticated round-trip here (flags
-    verified on grok 1.0.3), so if it misbehaves say so rather than working around it.
-    Run grok_status first. Pass workspace=<project dir>; without it the sub-agent sees
-    no repo. Follow up with grok_continue. Its OS sandbox works on Linux/macOS only; on
-    Windows read-only rests on a tool allowlist. Autonomous agent: trusted prompts only.
+    session. EXPERIMENTAL (community-verified on grok 1.0.116 / Windows; Linux/macOS
+    unverified). Run grok_status first. Pass workspace=<project dir>; without it the
+    sub-agent sees no repo. Follow up with grok_continue. Its OS sandbox works on
+    Linux/macOS only: on Windows read-only rests on a tool allowlist + MCP deny, and
+    workspace-write edits cancel headlessly. Autonomous agent: trusted prompts only.
 
     Args:
         prompt: Question or instruction for Grok.
         workspace: Working root (`--cwd`). Defaults to the server cwd.
-        sandbox: Permission policy (maps to grok's `--sandbox` profile plus a tool
-                 allowlist): "read-only" (default — the `read-only` profile, no
-                 write/shell tools, no subagents), "workspace-write" (the
-                 `workspace` profile: writes land in the workspace, ~/.grok and
-                 temp), or "danger-full-access" (profile `off` — avoid).
-                 ⚠️ grok's OS sandbox is LINUX/macOS ONLY (Landlock/Seatbelt); on
-                 Windows it is silently NOT enforced, so read-only there rests on
-                 the agent-enforced tool allowlist alone. For a hard boundary on
-                 every platform, use codex.
-        model: Optional model override (`-m`, e.g. "grok-4.5"); validated against
+        sandbox: Permission policy: "read-only" (default — read-only profile, tool
+                 allowlist, `--deny MCPTool(*)`, no subagents), "workspace-write"
+                 (`workspace` profile; on Windows grok lacks OS sandbox enforcement
+                 and turns off `--always-approve`, so headless edits cancel with an
+                 error), or "danger-full-access" (profile `off` — avoid). For a hard
+                 boundary on every platform, use codex.
+        model: Optional model override (`-m`, e.g. "grok-4.7"); validated against
                `grok models` and rejected on a typo. Omit to use grok's default.
         timeout_s: Max seconds to wait for grok to complete. Default 180.
         watch: If true, open a live "watch" view streaming grok's steps from its
@@ -150,7 +148,7 @@ def grok_status() -> str:
     says "not found". Its `bridge version` row says when a newer agent-intern release is
     out: if so, tell the user. Also checks grok's version, auth and model list (both
     from `grok models`, which answers even when logged out), and where grok keeps its
-    data. Green means the setup looks right, not that a live answer was ever confirmed.
+    data. Community-verified on grok 1.0.116 / Windows; Linux/macOS unverified.
     """
     rows = server._bridge_status_rows() + grok_bridge.status_rows()
     width = max(len(label) for label, _, _ in rows)
@@ -217,9 +215,10 @@ def _run_grok_watched(
 ) -> str:
     """Like grok_bridge.run_grok, but stream grok's steps to the live watch window.
 
-    EXPERIMENTAL twice over: the watch viewer is best-effort, and grok's
-    streaming-json event shapes are docs-derived (never observed on a real answer).
-    Unknown events simply render nothing. Return value is identical to grok_ask.
+    The watch viewer is best-effort; streaming-json event parsing (`text`, `thought`,
+    `end` with `sessionId`/`stopReason`) was community-verified on grok 1.0.116 (#15),
+    while the watch UI itself has not been live-tested with grok. Unknown events
+    simply render nothing. Return value is identical to grok_ask.
     """
     start = time.time()
     title = prompt.strip().splitlines()[0] if prompt.strip() else ""

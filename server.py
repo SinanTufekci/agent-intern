@@ -548,8 +548,9 @@ sandbox="workspace-write" to let it edit.""",
 - claude_* (Claude Code) — agent-enforced sandbox; workspace-write edits files \
 but runs no shell.""",
     "grok": """\
-- grok_* (Grok Build, EXPERIMENTAL, never live-verified) — needs SuperGrok or \
-XAI_API_KEY; its OS sandbox works on Linux/macOS only.""",
+- grok_* (Grok Build, EXPERIMENTAL, community-verified on Windows) — needs \
+SuperGrok or XAI_API_KEY; OS sandbox works on Linux/macOS only (workspace-write \
+edits cancel on Windows).""",
     "opencode": """\
 - opencode_* (opencode) — free `opencode/*` models need no account and answer in \
 seconds; add a key for Claude/GPT-class models. Agent-enforced sandbox.""",

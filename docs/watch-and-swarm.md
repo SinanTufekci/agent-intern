@@ -118,7 +118,7 @@ agent_swarm(tasks=[
   {"backend": "cursor", "prompt": "Draft a docstring for src/utils.py.",
    "model": "auto", "workspace": "./repo"},
   {"backend": "grok", "prompt": "List the public exports of src/index.ts.",
-   "sandbox": "read-only", "model": "grok-4.5", "workspace": "./repo"},
+   "sandbox": "read-only", "model": "grok-4.7", "workspace": "./repo"},
   {"backend": "opencode", "prompt": "What does src/config.ts read from the env?",
    "sandbox": "read-only", "model": "opencode/nemotron-3.5-lightning-free",
    "workspace": "./repo"},

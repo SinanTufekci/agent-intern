@@ -74,6 +74,8 @@ def test_sandbox_flags_read_only_uses_profile_and_allowlist():
     # sandbox is silently not enforced.
     allow = flags[flags.index("--tools") + 1].split(",")
     assert allow == list(grok_bridge.READ_ONLY_TOOLS)
+    assert flags[flags.index("--deny") + 1] == "MCPTool(*)"
+    assert "Read" not in flags  # `--deny Read` breaks search_tool (#15)
     assert "--no-subagents" in flags
 
 
@@ -86,11 +88,13 @@ def test_sandbox_flags_workspace_write_uses_workspace_profile():
     flags = grok_bridge._sandbox_flags("workspace-write")
     assert flags[flags.index("--sandbox") + 1] == "workspace"
     assert "--tools" not in flags  # full toolset
+    assert "--deny" not in flags
 
 
 def test_sandbox_flags_danger_turns_sandbox_off():
     flags = grok_bridge._sandbox_flags("danger-full-access")
     assert flags[flags.index("--sandbox") + 1] == "off"
+    assert "--deny" not in flags
 
 
 @pytest.mark.parametrize("mode", grok_bridge.SANDBOX_MODES)
@@ -182,6 +186,15 @@ def test_env_disables_autoupdater():
     assert grok_bridge._env()["GROK_DISABLE_AUTOUPDATER"] == "1"
 
 
+def test_env_disables_claude_and_cursor_compat_sources(monkeypatch):
+    monkeypatch.setenv("GROK_CLAUDE_MCPS_ENABLED", "true")
+    monkeypatch.setenv("GROK_CURSOR_SKILLS_ENABLED", "true")
+    env = grok_bridge._env()
+    for src in ("CLAUDE", "CURSOR"):
+        for kind in ("SKILLS", "RULES", "AGENTS", "MCPS", "HOOKS", "SESSIONS"):
+            assert env[f"GROK_{src}_{kind}_ENABLED"] == "false"
+
+
 # --------------------------------------------------------------------------
 # _parse_result — the `--output-format json` envelope
 # --------------------------------------------------------------------------
@@ -221,6 +234,51 @@ def test_parse_result_empty_answer_raises():
 def test_parse_result_no_json_raises():
     with pytest.raises(RuntimeError, match="no JSON result"):
         grok_bridge._parse_result("not json at all", "boom")
+
+
+def test_parse_result_cancelled_with_narration_raises():
+    # Exact failure shape observed live on grok 1.0.116 / Windows (#15):
+    # exit 0 with narration text and stopReason="cancelled".
+    out = json.dumps(
+        {
+            "text": "I'll replace BEFORE with AFTER in `edit_me.txt`, then reply DONE.",
+            "sessionId": SAMPLE_SID,
+            "stopReason": "cancelled",
+        }
+    )
+    stderr = (
+        "warning: sandbox could not be applied: this build has no sandbox enforcement "
+        "for this platform. The 'workspace' profile is not in effect.\n"
+        "grok: always-approve is off: this system cannot enforce the sandbox profile "
+        "this session asked for, so Grok asks before it runs commands.\n"
+        "permission required: Edit `edit_me.txt` was not run, as a headless run cannot "
+        "ask for approval\n"
+    )
+    with pytest.raises(RuntimeError) as exc:
+        grok_bridge._parse_result(out, stderr)
+    msg = str(exc.value)
+    assert "cancelled" in msg
+    assert "workspace-write" in msg
+    assert "danger-full-access" in msg
+    assert "permission required" in msg
+    assert "I'll replace BEFORE" in msg
+
+
+def test_parse_result_cancelled_without_sandbox_stderr_raises_cleanly():
+    out = json.dumps({"text": "Stopped.", "stopReason": "canceled"})
+    with pytest.raises(RuntimeError) as exc:
+        grok_bridge._parse_result(out, "tool denied")
+    msg = str(exc.value)
+    assert "cancelled the turn" in msg
+    assert "tool denied" in msg
+    assert "workspace-write" not in msg
+
+
+@pytest.mark.parametrize("field", ["is_error", "isError"])
+def test_parse_result_is_error_raises_even_with_text(field):
+    out = json.dumps({"text": "something went wrong", field: True, "stopReason": "error"})
+    with pytest.raises(RuntimeError, match="reported an error"):
+        grok_bridge._parse_result(out, "")
 
 
 # --------------------------------------------------------------------------
@@ -314,6 +372,20 @@ def test_run_grok_passes_resume_id_when_continuing(tmp_path, monkeypatch):
     assert seen["args"][seen["args"].index("-r") + 1] == SAMPLE_SID
 
 
+def test_run_grok_cancelled_rc0_raises_and_does_not_pin(tmp_path, monkeypatch):
+    ws = str(tmp_path)
+    out = json.dumps(
+        {"text": "I'll edit the file now.", "sessionId": SAMPLE_SID, "stopReason": "cancelled"}
+    )
+    err = "grok: always-approve is off: this system cannot enforce the sandbox profile"
+    monkeypatch.setattr(
+        grok_bridge.proc_tree, "run_captured", lambda *a, **k: _P(stdout=out, stderr=err)
+    )
+    with pytest.raises(RuntimeError, match="cancelled"):
+        grok_bridge.run_grok("edit", ws, sandbox="workspace-write")
+    assert grok_bridge.get_pinned(ws) is None
+
+
 # --------------------------------------------------------------------------
 # streaming events
 # --------------------------------------------------------------------------
@@ -328,8 +400,17 @@ def test_answer_from_event_concatenates_text():
 
 def test_answer_from_event_records_session_on_end():
     state = {}
-    grok_bridge._answer_from_event({"type": "end", "sessionId": SAMPLE_SID}, state)
+    grok_bridge._answer_from_event(
+        {"type": "end", "sessionId": SAMPLE_SID, "stopReason": "end_turn"}, state
+    )
     assert state["session_id"] == SAMPLE_SID
+    assert state["stop_reason"] == "end_turn"
+
+
+def test_answer_from_event_records_is_error_on_end():
+    state = {}
+    grok_bridge._answer_from_event({"type": "end", "is_error": True}, state)
+    assert state["is_error"] is True
 
 
 def test_answer_from_event_records_error():
@@ -342,6 +423,43 @@ def test_answer_from_event_ignores_unknown_types():
     state = {}
     grok_bridge._answer_from_event({"type": "available_commands", "tools": []}, state)
     assert state == {}
+
+
+class _FakeStreamProc:
+    def __init__(self, events, stderr="", returncode=0):
+        self.stdout = [json.dumps(e) + "\n" for e in events]
+        self.stderr = [stderr] if stderr else []
+        self.returncode = returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+def test_run_grok_streaming_cancelled_raises_and_does_not_pin(tmp_path, monkeypatch):
+    ws = str(tmp_path)
+    events = [
+        {"type": "text", "data": "I'll edit the file now."},
+        {"type": "end", "sessionId": SAMPLE_SID, "stopReason": "cancelled"},
+    ]
+    err = "grok: always-approve is off: this system cannot enforce the sandbox profile\n"
+    monkeypatch.setattr(
+        grok_bridge.proc_tree, "popen", lambda *a, **k: _FakeStreamProc(events, stderr=err)
+    )
+    with pytest.raises(RuntimeError, match="cancelled"):
+        grok_bridge.run_grok_streaming("edit", ws, sandbox="workspace-write")
+    assert grok_bridge.get_pinned(ws) is None
+
+
+def test_run_grok_streaming_end_is_error_raises(tmp_path, monkeypatch):
+    ws = str(tmp_path)
+    events = [
+        {"type": "text", "data": "partial"},
+        {"type": "end", "sessionId": SAMPLE_SID, "is_error": True, "stopReason": "error"},
+    ]
+    monkeypatch.setattr(grok_bridge.proc_tree, "popen", lambda *a, **k: _FakeStreamProc(events))
+    with pytest.raises(RuntimeError, match="reported an error"):
+        grok_bridge.run_grok_streaming("q", ws)
+    assert grok_bridge.get_pinned(ws) is None
 
 
 # --------------------------------------------------------------------------
@@ -407,22 +525,73 @@ def test_validate_model_lenient_when_list_unavailable(monkeypatch):
 
 def test_auth_status_detects_logged_out(monkeypatch):
     monkeypatch.delenv("XAI_API_KEY", raising=False)
-    monkeypatch.setattr(
-        grok_bridge.proc_tree, "run_captured", lambda *a, **k: _P(stdout=MODELS_OUT_LOGGED_OUT)
-    )
+    calls = []
+
+    def fake(*a, **k):
+        calls.append(1)
+        return _P(stdout=MODELS_OUT_LOGGED_OUT)
+
+    monkeypatch.setattr(grok_bridge.proc_tree, "run_captured", fake)
     ok, detail = grok_bridge.auth_status()
     assert ok is False
     assert "grok login" in detail
+    assert len(calls) == 2  # retries once for cold-start OAuth refresh (#15), then stops
+
+
+def test_auth_status_retries_once_on_cold_start_not_authenticated(monkeypatch):
+    # Observed live on grok 1.0.116 / Windows (#15): first cold `grok models`
+    # prints "You are not authenticated." and the immediate follow-up succeeds.
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    logged_in = (
+        "You are logged in with grok.com.\n"
+        "Default model: grok-4.7\n"
+        "Available models:\n"
+        "  * grok-4.7 (default)\n"
+    )
+    responses = iter([_P(stdout=MODELS_OUT_LOGGED_OUT), _P(stdout=logged_in)])
+    calls = []
+
+    def fake(*a, **k):
+        calls.append(1)
+        return next(responses)
+
+    monkeypatch.setattr(grok_bridge.proc_tree, "run_captured", fake)
+    ok, detail = grok_bridge.auth_status()
+    assert ok is True
+    assert "grok-4.7" in detail
+    assert len(calls) == 2
+
+
+def test_auth_status_retry_oserror_falls_back_to_logged_out(monkeypatch):
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    calls = []
+
+    def fake(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            return _P(stdout=MODELS_OUT_LOGGED_OUT)
+        raise OSError("transient")
+
+    monkeypatch.setattr(grok_bridge.proc_tree, "run_captured", fake)
+    ok, detail = grok_bridge.auth_status()
+    assert ok is False
+    assert "grok login" in detail
+    assert len(calls) == 2
 
 
 def test_auth_status_api_key_counts_as_authenticated(monkeypatch):
     monkeypatch.setenv("XAI_API_KEY", "xai-test")
-    monkeypatch.setattr(
-        grok_bridge.proc_tree, "run_captured", lambda *a, **k: _P(stdout=MODELS_OUT_LOGGED_OUT)
-    )
+    calls = []
+
+    def fake(*a, **k):
+        calls.append(1)
+        return _P(stdout=MODELS_OUT_LOGGED_OUT)
+
+    monkeypatch.setattr(grok_bridge.proc_tree, "run_captured", fake)
     ok, detail = grok_bridge.auth_status()
     assert ok is True
     assert "XAI_API_KEY" in detail
+    assert len(calls) == 1  # no need to retry when API key is set
 
 
 def test_auth_status_detects_logged_in(monkeypatch):

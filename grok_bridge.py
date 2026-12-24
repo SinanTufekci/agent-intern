@@ -8,21 +8,43 @@ headless mode: `grok -p "<prompt>" --output-format json` runs one prompt
 non-interactively, writes a single JSON object to STDOUT, and exits — so we read
 the answer from stdout, no transcript scraping.
 
-⚠️ EXPERIMENTAL — NO AUTHENTICATED ROUND-TRIP HAS EVER RUN. Grok Build needs a
-SuperGrok or X Premium+ subscription (or an xAI API key) and the bridge author has
-neither, so this backend stays COMMUNITY-VERIFIED until a user with Grok access
-confirms a live run. Unlike the other backends, though, its flag surface is not
-guesswork: grok-build is OPEN SOURCE, so every flag below was read off the actual
-clap definitions in `crates/codegen/xai-grok-pager/src/app/cli.rs`, then confirmed
-against a live `grok --help`.
+⚠️ EXPERIMENTAL — PARTIALLY COMMUNITY-VERIFIED (grok 1.0.116 / Windows, #15).
+Grok Build needs a SuperGrok or X Premium+ subscription (or an xAI API key) and
+the bridge author has neither, so live checks come from community reports. Unlike
+the other backends, its flag surface was read off the open-source clap definitions
+in `crates/codegen/xai-grok-pager/src/app/cli.rs` and confirmed against a live
+`grok --help`.
 
-VERIFIED LIVE on grok 1.0.3 / Windows, EVEN UNAUTHENTICATED:
-  - the full flag surface (`grok --help`), including every flag this bridge passes;
+VERIFIED LIVE on grok 1.0.116 / Windows (community report #15, authenticated):
+  - fresh `run_grok` (`read-only`) returned a real answer and `sessionId` UUID;
+  - `-r <sessionId>` continue and `-c` restart fallback both preserved context;
+  - `-m grok-4.7` override accepted and used (default model moved from `grok-4.5`
+    on 1.0.3 to `grok-4.7` on 1.0.116);
+  - `read-only` refused to edit a file on Windows;
+  - `streaming-json` parser (`run_grok_streaming`): `text`, `thought`, `end` (with
+    `sessionId` and `stopReason`) matched `_answer_from_event()`;
+  - 2 concurrent `run_grok(..., pin=False)` workers ran in parallel without lock errors;
+  - FOUND AND FIXED (#15): on Windows, `grok 1.0.116` cannot enforce `--sandbox
+    workspace`, so it disables `--always-approve` and cancels headless edits with
+    exit 0, `stopReason: "cancelled"`, and pre-tool narration in `text`; `_parse_result`
+    and `run_grok_streaming` now raise on `stopReason="cancelled"` / `is_error` instead
+    of returning narration as success;
+  - FOUND AND FIXED (#15): a cold first `grok models` call can falsely print "You are
+    not authenticated." before the immediate follow-up succeeds; `auth_status()` now
+    retries once;
+  - HARDENED (#15): `_env()` disables inherited Claude/Cursor compat sources
+    (`GROK_{CLAUDE,CURSOR}_{SKILLS,RULES,AGENTS,MCPS,HOOKS,SESSIONS}_ENABLED=false`)
+    and `read-only` passes `--deny MCPTool(*)` (parses on both 1.0.3 and 1.0.116).
+
+STILL UNVERIFIED: Linux/macOS OS sandbox, `workspace-write` editing a file (blocked
+on Windows without OS sandbox enforcement), MCP `watch=true` UI and `agent_swarm`
+tool wrapper, and a live re-run after the #15 fixes above.
+
+VERIFIED LIVE UNAUTHENTICATED on grok 1.0.3 / Windows:
+  - the full flag surface (`grok --help`), including `--deny MCPTool(*)`;
   - `grok models` exits 0 logged out, prints "You are not authenticated." and still
     lists the catalogue — so it doubles as the auth probe AND the model list, and
     spends no quota (this is why status/validation are cheap here);
-  - the DEFAULT MODEL IS `grok-4.5`, not the `grok-build` that xAI's own headless
-    docs use in their examples — the docs had already rotted at 1.0.3;
   - unauthenticated `grok -p` exits 1 and emits `{"type":"error","message":"Not
     signed in. ..."}` on stdout for both `json` and `streaming-json` (and a human
     copy on stderr). No browser is opened and it does not hang;
@@ -31,13 +53,7 @@ VERIFIED LIVE on grok 1.0.3 / Windows, EVEN UNAUTHENTICATED:
     bridge validates the sandbox client-side (validate_sandbox) instead of trusting
     grok to reject it;
   - `GROK_HOME` really relocates the entire data dir (a fresh home is created);
-  - concurrent `grok -p` runs do not deadlock on the `~/.grok` lock files;
   - the on-disk layout: config.toml, auth.json, sessions/, logs/, bin/.
-DOCS-DERIVED and still UNVERIFIED: the happy-path answer itself — the `json`
-envelope's `text`/`sessionId` fields, `-r` actually restoring context, and the
-`streaming-json` event stream that watch mode renders. Everything the auth wall
-sits in front of is unproven. Do not call this backend "verified" until a live
-round-trip confirms it.
 
 CONTINUE / RESUME. Grok's `--output-format json` returns the `sessionId` it just
 used, so — like codex/cursor — the bridge captures that id and pins it to the
@@ -62,17 +78,19 @@ SECURITY. Grok exposes a real OS sandbox (`--sandbox <profile>`) AND an approval
 gate. Headless does NOT auto-approve on its own, so every mode passes
 `--always-approve` (alias of the `--yolo` in xAI's CI examples); the actual
 containment comes from the profile plus a tool allowlist:
-  - read-only        `--sandbox read-only` + `--tools` allowlist + `--no-subagents`
+  - read-only        `--sandbox read-only` + `--tools` allowlist + `--deny MCPTool(*)`
+                     + `--no-subagents`
   - workspace-write  `--sandbox workspace`: writes land in cwd, ~/.grok and temp
   - danger-full-access  `--sandbox off`: everything. Avoid.
-⚠️ THE OS SANDBOX IS LINUX + macOS ONLY (Landlock / Seatbelt). xAI's own docs say
-that where it cannot be applied grok "logs a warning and continues WITHOUT
-enforcement" — i.e. on WINDOWS `--sandbox read-only` is silently not enforced.
-That is exactly why read-only does not lean on the profile alone: the `--tools`
-allowlist below is agent-enforced and therefore holds on every platform. It is
-still weaker than codex's hard boundary. MCP meta-tools stay available under an
-allowlist (grok's documented behaviour), so a configured MCP server can still
-write even in read-only. Only run it with trusted prompts on trusted content.
+⚠️ THE OS SANDBOX IS LINUX + macOS ONLY (Landlock / Seatbelt). On WINDOWS
+`--sandbox` cannot be enforced: on grok 1.0.116 (#15), grok logs a warning and
+turns `--always-approve` OFF whenever the requested sandbox profile cannot be
+enforced, so headless edits under `sandbox="workspace-write"` fail with
+`stopReason="cancelled"` (caught as an error here). `read-only` rests on the
+agent-enforced `--tools` allowlist plus `--deny MCPTool(*)` and disabled
+Claude/Cursor compat imports (`GROK_{CLAUDE,CURSOR}_*_ENABLED=false`). It is
+still weaker than codex's hard boundary. Only run it with trusted prompts on
+trusted content.
 
 AUTH. `grok login` (browser OAuth), `grok login --device-code` (headless), or the
 `XAI_API_KEY` env var; credentials cache in `$GROK_HOME/auth.json`. The bridge
@@ -139,9 +157,22 @@ DEFAULT_SANDBOX = "read-only"
 # right primitive for a security knob because it FAILS SAFE — if a future grok
 # adds a new write tool, a denylist silently leaks it while an allowlist keeps it
 # out. Names are grok's internal tool ids (the shell tool is `run_terminal_cmd`,
-# not `bash`), read off the tool implementations in xai-grok-tools. The write side
-# deliberately left out: bash, run_terminal_cmd, search_replace, write, task.
+# not `bash`), read off the tool implementations in xai-grok-tools. `glob` is kept
+# for 1.0.3 compatibility (grok 1.0.116 no longer lists it in `available_commands`,
+# and accepts it in `--tools` without warning). The write side deliberately left
+# out: bash, run_terminal_cmd, search_replace, write, task.
 READ_ONLY_TOOLS = ("read_file", "list_dir", "grep", "glob", "web_search", "web_fetch")
+
+# Disable grok's Claude/Cursor compatibility imports so a sub-agent never pulls
+# in the host's ~/.claude.json MCP servers (which could bypass read-only or even
+# recurse into agent-intern itself), skills, hooks, rules, agents or sessions.
+# Documented in grok 1.0.116's 26-config-reference.md (#15); older grok versions
+# simply ignore unknown env vars.
+_COMPAT_DISABLE_ENV = {
+    f"GROK_{src}_{kind}_ENABLED": "false"
+    for src in ("CLAUDE", "CURSOR")
+    for kind in ("SKILLS", "RULES", "AGENTS", "MCPS", "HOOKS", "SESSIONS")
+}
 
 # A grok session id is a UUID (`-s` requires one, and the json result echoes it).
 _UUID_RE = re.compile(
@@ -177,15 +208,17 @@ def _spawn_kwargs() -> dict:
 
 
 def _env() -> dict:
-    """Process env for grok, with the background auto-updater disabled.
+    """Process env for grok: auto-updater off and foreign host imports disabled.
 
     A CLI that updates itself mid-session is how this project has been broken
     before with no code change on our side, and grok ships an auto-updater that
     runs on launch. `GROK_DISABLE_AUTOUPDATER=1` is the documented process-scoped
     off switch; see the module note on why this is an env var and not the hidden
-    `--no-auto-update` flag.
+    `--no-auto-update` flag. The `GROK_{CLAUDE,CURSOR}_*_ENABLED=false` vars stop
+    grok from importing `~/.claude.json` MCP servers and user-scoped Claude/Cursor
+    skills, rules, agents, hooks and sessions (#15).
     """
-    return {**os.environ, "GROK_DISABLE_AUTOUPDATER": "1"}
+    return {**os.environ, **_COMPAT_DISABLE_ENV, "GROK_DISABLE_AUTOUPDATER": "1"}
 
 
 def normalize_workspace(ws: Optional[str]) -> str:
@@ -215,12 +248,17 @@ def _sandbox_flags(sandbox: str) -> list[str]:
     """
     if sandbox == "read-only":
         # OS profile (Linux/macOS only) PLUS an agent-enforced allowlist that holds
-        # on every platform, plus no subagents (a subagent could otherwise write).
+        # on every platform, plus `--deny MCPTool(*)` to block MCP tool calls (which
+        # otherwise remain reachable under `--tools`; avoids `--deny Read`, which
+        # breaks `search_tool` and triggers `stopReason="cancelled"`, #15), plus no
+        # subagents (a subagent could otherwise write).
         return [
             "--sandbox",
             "read-only",
             "--tools",
             ",".join(READ_ONLY_TOOLS),
+            "--deny",
+            "MCPTool(*)",
             "--no-subagents",
             "--always-approve",
         ]
@@ -381,6 +419,45 @@ def _resume_flags(workspace: str, continue_conv: bool) -> tuple[Optional[str], b
     return (pinned, pinned is None)
 
 
+def _check_terminal_status(
+    stop_reason: Optional[str],
+    is_error: bool,
+    answer: str,
+    stderr: str,
+) -> None:
+    """Raise if grok reported an error or cancelled the turn.
+
+    Observed live on grok 1.0.116 / Windows (#15): under `sandbox="workspace-write"`,
+    grok cannot apply the OS sandbox, turns off `--always-approve`, refuses the
+    headless Edit call, and exits 0 with `stopReason="cancelled"` while `text`
+    still holds the model's pre-tool narration ("I'll replace BEFORE with AFTER...").
+    Returning that narration as an answer is a silent failure; raise with grok's
+    stderr (which explains why) and a short excerpt of what it printed.
+    """
+    tail = (stderr or "").strip()[-500:]
+    norm_stop = stop_reason.strip().lower() if isinstance(stop_reason, str) else ""
+    if is_error:
+        detail = answer[:300] or tail or "unknown error"
+        extra = f" stderr: {tail}" if tail and detail != tail else ""
+        raise RuntimeError(f"grok reported an error (stopReason={stop_reason!r}): {detail}{extra}")
+    if norm_stop in ("cancelled", "canceled"):
+        hint = ""
+        lower_err = (stderr or "").lower()
+        if "always-approve is off" in lower_err or "no sandbox enforcement" in lower_err:
+            hint = (
+                " (grok cannot enforce its OS sandbox on this platform, so it disables "
+                "--always-approve under sandbox='workspace-write' and cancels headless "
+                "edits; use sandbox='danger-full-access' only if you trust the prompt, "
+                "or use another backend)"
+            )
+        parts = [f"grok cancelled the turn (stopReason={stop_reason!r}){hint}."]
+        if answer:
+            parts.append(f"partial output (not completed): {answer[:300]!r}")
+        if tail:
+            parts.append(f"stderr: {tail}")
+        raise RuntimeError(" ".join(parts))
+
+
 def _parse_result(stdout: str, stderr: str) -> tuple[str, Optional[str]]:
     """(answer, session_id) from `--output-format json` stdout.
 
@@ -388,6 +465,8 @@ def _parse_result(stdout: str, stderr: str) -> tuple[str, Optional[str]]:
     scanning for the last parseable object. A `{"type":"error"}` payload is grok's
     own failure envelope — verified live for the unauthenticated case — and carries
     the only useful message, so surface it as the error rather than "no output".
+    A `stopReason="cancelled"` or `is_error=true` result is also raised instead of
+    returning incomplete pre-tool narration as a finished answer (#15).
     """
     candidates: list[dict] = []
     text = (stdout or "").strip()
@@ -417,9 +496,12 @@ def _parse_result(stdout: str, stderr: str) -> tuple[str, Optional[str]]:
         raise RuntimeError(f"grok error: {result.get('message') or result}")
     answer = (result.get("text") or "").strip()
     session_id = result.get("sessionId")
+    stop_reason = result.get("stopReason") or result.get("stop_reason")
+    is_error = bool(result.get("is_error") or result.get("isError"))
+    _check_terminal_status(stop_reason, is_error, answer, stderr)
     if not answer:
         raise RuntimeError(
-            f"grok returned an empty answer (stopReason={result.get('stopReason')!r}). "
+            f"grok returned an empty answer (stopReason={stop_reason!r}). "
             f"stderr: {(stderr or '')[-300:]}"
         )
     return (answer, session_id if isinstance(session_id, str) else None)
@@ -479,8 +561,9 @@ def _answer_from_event(ev: dict, state: dict) -> None:
 
     In stream mode there's no single result object to read, so we reconstruct:
     `text` events carry the answer in chunks, and the terminal `end` event carries
-    the session id. An `error` event is grok's failure envelope — record it so the
-    caller can raise with grok's own message instead of "no output".
+    `sessionId` and `stopReason` (confirmed on grok 1.0.116, #15). An `error` event
+    is grok's failure envelope — record it so the caller can raise with grok's own
+    message instead of "no output".
     """
     etype = ev.get("type")
     if etype == "text":
@@ -491,6 +574,11 @@ def _answer_from_event(ev: dict, state: dict) -> None:
         sid = ev.get("sessionId")
         if isinstance(sid, str):
             state["session_id"] = sid
+        stop = ev.get("stopReason") or ev.get("stop_reason")
+        if isinstance(stop, str):
+            state["stop_reason"] = stop
+        if ev.get("is_error") or ev.get("isError"):
+            state["is_error"] = True
     elif etype == "error":
         msg = ev.get("message")
         if isinstance(msg, str) and msg.strip():
@@ -585,6 +673,12 @@ def run_grok_streaming(
         raise RuntimeError(f"grok exited {proc.returncode}\nstderr: {(stderr or '')[-1000:]}")
 
     answer = (state.get("text") or "").strip()
+    _check_terminal_status(
+        state.get("stop_reason"),
+        bool(state.get("is_error")),
+        answer,
+        stderr,
+    )
     if not answer:
         raise RuntimeError(
             f"grok produced no text in its streaming-json output. stderr: {(stderr or '')[-300:]}"
@@ -617,31 +711,44 @@ def grok_version() -> Optional[str]:
 def auth_status() -> tuple[bool, str]:
     """(ok, detail) for the auth row, via `grok models`. Spends no quota.
 
-    Verified live on 1.0.3: `grok models` exits 0 either way, but prints the line
-    "You are not authenticated." when logged out. Grok has no `status`/`whoami`
+    Verified live on 1.0.3 and 1.0.116: `grok models` exits 0 either way, printing
+    "You are not authenticated." when logged out and "You are logged in with ..."
+    plus the default model when signed in. Grok has no `status`/`whoami`
     subcommand, so that string is the auth signal — and it comes free with the
     model list. XAI_API_KEY is reported separately because it authenticates grok
     without any local credential file.
+
+    On grok 1.0.116 / Windows (#15), a cold first `grok models` call can falsely
+    print "You are not authenticated." while an OAuth session/token refreshes, and
+    the immediate follow-up succeeds; retry once before reporting logged out.
     """
-    try:
-        proc = proc_tree.run_captured(
-            [GROK_BIN, "models"],
-            starts_agent=False,  # a probe, not an agent run
-            stdin=subprocess.DEVNULL,
-            timeout=20,
-            env=_env(),
-            **_TEXT,
-            **_spawn_kwargs(),
-        )
-    except (OSError, subprocess.SubprocessError):
-        return (False, "could not run `grok models`")
-    out = ((proc.stdout or "") + (proc.stderr or "")).strip()
-    if not out:
-        return (False, "`grok models` printed nothing")
-    if "not authenticated" in out.lower():
+    out = ""
+    for attempt in range(2):
+        try:
+            proc = proc_tree.run_captured(
+                [GROK_BIN, "models"],
+                starts_agent=False,  # a probe, not an agent run
+                stdin=subprocess.DEVNULL,
+                timeout=20,
+                env=_env(),
+                **_TEXT,
+                **_spawn_kwargs(),
+            )
+        except (OSError, subprocess.SubprocessError):
+            if attempt == 0:
+                return (False, "could not run `grok models`")
+            return (False, "not authenticated (run `grok login`, or set XAI_API_KEY)")
+        out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        if not out:
+            if attempt == 0:
+                return (False, "`grok models` printed nothing")
+            return (False, "not authenticated (run `grok login`, or set XAI_API_KEY)")
+        if "not authenticated" not in out.lower():
+            break
         if os.environ.get("XAI_API_KEY"):
             return (True, "XAI_API_KEY is set (grok reports no cached login)")
-        return (False, "not authenticated (run `grok login`, or set XAI_API_KEY)")
+        if attempt == 1:
+            return (False, "not authenticated (run `grok login`, or set XAI_API_KEY)")
     default = next(
         (ln.strip() for ln in out.splitlines() if ln.lower().startswith("default model:")),
         "",

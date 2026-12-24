@@ -518,10 +518,12 @@ delegate one level further and no deeper (`*_status` shows a `nesting` row when 
 
 ## 🧪 Grok Build bridge — a real sandbox, on two of three platforms
 
-> [!WARNING]
-> **EXPERIMENTAL — never verified end-to-end.** Everything below the "Auth" line is confirmed against
-> a live grok 1.0.3; the answer path is not. See [Experimental backends](#experimental-backends), and
-> please [report what you find](https://github.com/SinanTufekci/agent-intern/issues/new?template=backend_verification.yml).
+> [!NOTE]
+> **EXPERIMENTAL — community-verified on grok 1.0.116 / Windows**
+> ([#15](https://github.com/SinanTufekci/agent-intern/issues/15)). Ask, `-r`/`-c` continue,
+> `read-only`, `streaming-json` parsing and concurrent workers are confirmed live on Windows;
+> Linux/macOS OS sandbox, `workspace-write` edits, MCP `watch=true` UI and `agent_swarm` wrapper
+> remain unverified. See [Experimental backends](#experimental-backends).
 
 xAI's [Grok Build](https://docs.x.ai/build/overview) (`grok`, installed with
 `curl -fsSL https://x.ai/cli/install.sh | bash`, or `irm https://x.ai/cli/install.ps1 | iex` on
@@ -531,33 +533,42 @@ prompt non-interactively and writes a single JSON result object to stdout. What 
 - **It's open source.** [xai-org/grok-build](https://github.com/xai-org/grok-build) publishes the
   actual CLI source, so this bridge's flag surface was read off the real clap definitions rather than
   inferred from docs — then confirmed against `grok --help`. That's a much stronger footing than a
-  docs-derived bridge, and it caught a live discrepancy: xAI's own headless docs use `-m grok-build`
-  in their examples, but the real default on 1.0.3 is **`grok-4.5`**.
+  docs-derived bridge, and it caught a live discrepancy: xAI's own headless docs used `-m grok-build`
+  in their examples, while the real default was `grok-4.5` on 1.0.3 and **`grok-4.7`** on 1.0.116.
 - **The answer carries its own session id.** `--output-format json` returns
-  `{"text": …, "sessionId": …, "usage": …}`, so the bridge pins that id and resumes the exact session
-  with `-r <id>` — no id-minting dance like Cursor's, no rollout-scraping like Codex's. After a
-  restart it falls back to `-c`, grok's own "most recent session for this cwd", so continue survives
-  without ever reading grok's opaque SQLite session store.
+  `{"text": …, "sessionId": …, "stopReason": …, "usage": …}`, so the bridge pins that id and resumes
+  the exact session with `-r <id>` — no id-minting dance like Cursor's, no rollout-scraping like
+  Codex's. After a restart it falls back to `-c`, grok's own "most recent session for this cwd", so
+  continue survives without ever reading grok's opaque SQLite session store. Both `-r` and `-c` were
+  confirmed live on 1.0.116 (#15). A `stopReason: "cancelled"` or `is_error` result is raised as an
+  error (both in `json` and `streaming-json`) rather than returning incomplete pre-tool narration.
 - **Free auth + model checks.** `grok models` answers *while logged out* (exit 0, printing
   `You are not authenticated.` and the catalogue), so `grok_status` and model validation cost nothing
-  and need no login.
+  and need no login. Because a cold first `grok models` call on 1.0.116 can falsely print
+  `You are not authenticated.` before an immediate follow-up succeeds (#15), `auth_status()` retries
+  once before reporting the backend logged out.
 
 **Sandbox is real — on Linux and macOS.** This is the only backend besides Codex with an OS-enforced
 boundary, but read the platform caveat:
 
 - **`read-only`** (default) — `--sandbox read-only` **plus** a `--tools` allowlist
-  (`read_file,list_dir,grep,glob,web_search,web_fetch`) **plus** `--no-subagents`.
-- **`workspace-write`** — `--sandbox workspace`: writes land in the workspace, `~/.grok`, and temp.
+  (`read_file,list_dir,grep,glob,web_search,web_fetch`) **plus** `--deny MCPTool(*)` **plus**
+  `--no-subagents`.
+- **`workspace-write`** — `--sandbox workspace`: writes land in the workspace, `~/.grok`, and temp
+  on Linux/macOS. On Windows, grok cannot enforce the profile and disables `--always-approve`, so
+  headless edits cancel (`stopReason: "cancelled"`, raised as an error).
 - **`danger-full-access`** — `--sandbox off`. Avoid.
 
 > [!CAUTION]
 > **On Windows, grok's OS sandbox does not apply.** It's implemented with Landlock (Linux) and
-> Seatbelt (macOS); where it can't be applied, xAI's docs say grok "logs a warning and continues
-> **without enforcement**." That's why `read-only` here doesn't lean on the profile alone — the tool
-> allowlist is agent-enforced and holds on every platform. An **allowlist**, not a denylist, precisely
-> because it fails safe: a future grok that adds a new write tool can't silently slip through it.
-> Note that MCP meta-tools stay available under an allowlist, so a configured MCP server could still
-> write. For a hard boundary on every platform, use `codex_ask`.
+> Seatbelt (macOS). On Windows (`grok 1.0.116`, #15), when `--sandbox workspace` is requested grok
+> logs *"no sandbox enforcement for this platform"*, **turns `--always-approve` off**, and cancels
+> headless edits with `stopReason: "cancelled"` (the bridge raises this as an error rather than
+> returning pre-tool narration). For `read-only` on Windows, containment comes from the
+> agent-enforced `--tools` allowlist (an allowlist, not a denylist, so a new write tool fails safe)
+> plus `--deny MCPTool(*)` and disabled Claude/Cursor compat imports
+> (`GROK_{CLAUDE,CURSOR}_{SKILLS,RULES,AGENTS,MCPS,HOOKS,SESSIONS}_ENABLED=false`). For a hard
+> boundary on every platform, use `codex_ask`.
 
 Every mode also passes `--always-approve`: grok's headless mode does **not** auto-approve on its own
 (unlike agy and Kimi), and there's no human to answer a prompt. Containment comes from the profile and
@@ -646,32 +657,35 @@ answer, and what real tool calls look like in the stream, remain unverified.
 
 ## 🧪 The three experimental backends — and how you can help
 
-**Grok Build**, **Kimi Code** and **Muse Code** are wired in exactly like the other six, with one
-honest difference: **no real model has ever answered through them.** I don't have a SuperGrok / X
-Premium+ subscription, a Kimi plan or a Muse plan, so I cannot prove they answer. Muse goes furthest —
-its offline echo provider let the entire pipeline be exercised (see [Muse Code bridge](#muse-bridge)). They ship anyway because a bridge nobody
-can install is a bridge nobody can verify — and because the parts that usually rot are already pinned
-down.
+**Grok Build**, **Kimi Code** and **Muse Code** are wired in like the other six, with one honest
+difference: **Kimi and Muse have never been answered by a real model, and Grok has only partial
+community verification so far** (Windows 11 on `grok 1.0.116`, [#15](https://github.com/SinanTufekci/agent-intern/issues/15);
+Linux/macOS and `workspace-write` remain unverified). I don't have a SuperGrok / X Premium+
+subscription, a Kimi plan or a Muse plan, so I rely on community reports for live checks. Muse goes
+furthest offline — its echo provider let the entire pipeline be exercised (see
+[Muse Code bridge](#muse-bridge)). They ship anyway because a bridge nobody can install is a bridge
+nobody can verify — and because the parts that usually rot are already pinned down.
 
-**What *is* verified live** (each CLI installed, run, and observed — just never logged in):
+**What *is* verified live:**
 
 | | 🧪 **Grok Build** (`grok -p`) | 🌙 **Kimi Code** (`kimi -p`) |
 |---|---|---|
-| **Verified against** | grok 1.0.3 / Windows | kimi 0.29.1 / Windows |
-| **Flag surface** | ✅ read off the **open-source clap definitions** ([xai-org/grok-build](https://github.com/xai-org/grok-build)), then confirmed against live `grok --help`. Every argv the bridge can build was executed and **parses cleanly** | ✅ confirmed against live `kimi --help`; also that `-p` *rejects* `--auto`/`--yolo` (print mode already self-approves, so the bridge passes neither) |
+| **Verified against** | grok 1.0.116 / Windows (community-verified, #15); flag surface also checked on 1.0.3 / Windows | kimi 0.29.1 / Windows (unauthenticated only) |
+| **Flag surface** | ✅ read off the **open-source clap definitions** ([xai-org/grok-build](https://github.com/xai-org/grok-build)), confirmed against live `grok --help` (including `--deny MCPTool(*)`) | ✅ confirmed against live `kimi --help`; also that `-p` *rejects* `--auto`/`--yolo` (print mode already self-approves, so the bridge passes neither) |
+| **Answer & continue** | ✅ fresh `read-only` ask, `-r <sessionId>` continue, `-c` restart fallback, `-m grok-4.7` override, and `streaming-json` parser (`text`, `thought`, `end`) confirmed live (#15) | ❔ untested behind auth |
 | **Auth failure mode** | ✅ exit 1 + `{"type":"error","message":"Not signed in. …"}` on stdout; no browser, no hang | ✅ exit 1 + stderr `No model configured` |
-| **Model list** | ✅ `grok models` answers *while logged out* — so auth checks and model validation cost nothing. Live default is **`grok-4.5`**, not the `grok-build` xAI's own docs still print | ⚠️ none — Kimi has no `models` command; aliases are user-defined in `config.toml`, so `model` is a lenient pass-through |
+| **Model list** | ✅ `grok models` answers *while logged out* — so auth checks and model validation cost nothing. Live default is **`grok-4.7`** on 1.0.116 (was `grok-4.5` on 1.0.3); cold-start false "not authenticated" handled with a single retry | ⚠️ none — Kimi has no `models` command; aliases are user-defined in `config.toml`, so `model` is a lenient pass-through |
 | **On-disk layout** | ✅ `~/.grok/` (`config.toml`, `auth.json`, `sessions/`, `logs/`); `GROK_HOME` really relocates it | ✅ `~/.kimi-code/` (`config.toml`, `device_id`, `logs/`) |
-| **Concurrency** | ✅ parallel `grok -p` runs don't deadlock on `~/.grok`'s lock files | ❔ untested |
+| **Concurrency** | ✅ 2 concurrent `run_grok(..., pin=False)` workers answered cleanly without lock errors (#15) | ❔ untested |
 
-**What is NOT verified** — everything behind the auth wall:
+**What is NOT verified:**
 
-- the happy-path answer itself: Grok's `json` envelope (`text` / `sessionId`) and Kimi's stdout answer;
-- that `-r` / `-c` really restore context;
-- Grok's `streaming-json` event stream, which watch mode renders;
-- whether Grok's sandbox profiles behave as documented (and note: **auth is checked before `--sandbox`
-  and `-m` are validated**, so a bad value can't even be observed while logged out — which is why the
-  bridge validates both client-side).
+- **Grok:** Linux/macOS OS sandbox (`--sandbox read-only` and `--sandbox workspace`), `workspace-write`
+  editing a file (blocked on Windows where grok disables `--always-approve` without an OS sandbox),
+  MCP `watch=true` UI and `agent_swarm` tool wrapper, and a live re-run of the #15 fixes (`--deny MCPTool(*)`
+  and `GROK_{CLAUDE,CURSOR}_*_ENABLED=false`).
+- **Kimi:** everything behind the auth wall — stdout answer, `-c` continue, and concurrency.
+- **Muse:** a real Muse Spark model answer and live tool-call stream events.
 
 > [!NOTE]
 > **Deliberately scoped out for Kimi:** `agent_swarm` and watch support. Both would depend on Kimi's
