@@ -1,7 +1,7 @@
 {
   "name": "agent-intern",
   "owner": {
-    "name": "Sinan Tüfekçi",
+    "name": "Sinan Tüfekci",
     "url": "https://github.com/SinanTufekci"
   },
   "description": "The agent-intern plugin: other coding CLIs as Claude Code sub-agents.",

@@ -5,7 +5,7 @@ description = "MCP server that runs the Antigravity (agy), OpenAI Codex, GitHub 
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "Sinan Tüfekçi" }]
+authors = [{ name = "Sinan Tüfekci" }]
 keywords = ["mcp", "claude", "claude-code", "antigravity", "gemini", "agy", "codex", "copilot", "github-copilot", "cursor", "cursor-agent", "grok", "grok-build", "xai", "kimi", "kimi-code", "moonshot", "opencode", "sst", "muse", "muse-code", "meta", "llm", "ai"]
 classifiers = [
     "Development Status :: 4 - Beta",
