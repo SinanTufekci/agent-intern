@@ -21,10 +21,12 @@ import urllib.request
 
 import pytest
 
+import hub_page
 import proc_tree
 import server
 import swarm
 import swarm_watch
+import watch_server
 
 _REAL_RUNS_ROOT = swarm.runs_root  # before the fixture below redirects it
 
@@ -481,17 +483,20 @@ def test_an_update_for_a_worker_that_does_not_exist_is_dropped():
     assert [w["status"] for w in swarm_watch._snapshot()["workers"]] == ["queued"]
 
 
-def test_ended_unwatched_runs_are_dropped_but_main_and_running_ones_stay(monkeypatch):
+def test_only_the_newest_ended_swarms_are_kept(monkeypatch):
+    monkeypatch.setattr(swarm_watch, "_KEEP_ENDED", 1)
     main, _ = swarm_watch.init(["m"], ["r"], 1.0)
-    done, _ = swarm_watch.init(["d"], ["r"], 2.0)
-    running, _ = swarm_watch.init(["w"], ["r"], 3.0)
-    swarm_watch.end(done)
+    old, _ = swarm_watch.init(["d"], ["r"], 2.0)
+    newer, _ = swarm_watch.init(["d"], ["r"], 3.0)
+    running, _ = swarm_watch.init(["w"], ["r"], 4.0)
+    swarm_watch.end(old)
+    swarm_watch.end(newer)
     now = swarm_watch.time.time()
     with swarm_watch._LOCK:
-        swarm_watch._evict_locked(now + 30)
-        assert set(swarm_watch._RUNS) == {main, done, running}
+        swarm_watch._evict_locked(now + 30)  # its window may still be open
+        assert set(swarm_watch._RUNS) == {main, old, newer, running}
         swarm_watch._evict_locked(now + 90)
-        assert set(swarm_watch._RUNS) == {main, running}
+        assert set(swarm_watch._RUNS) == {main, newer, running}
 
 
 def _codex_streaming(prompt, *a, **k):
@@ -547,7 +552,7 @@ def test_the_swarm_server_serves_each_run_its_own_state(monkeypatch):
     monkeypatch.setattr(swarm_watch, "_launch", lambda url, *geo: launched.append((url, geo)))
     a, _ = swarm_watch.init(["a0"], ["r"], 1.0)
     b, _ = swarm_watch.init(["b0", "b1"], ["r"] * 2, 2.0)
-    base = f"http://127.0.0.1:{swarm_watch.ensure_server()}"
+    base = f"http://127.0.0.1:{swarm_watch.ensure_server()}/swarm"
 
     def get(path):
         with urllib.request.urlopen(f"{base}{path}&k={server._WATCH_TOKEN}", timeout=10) as r:
@@ -2097,6 +2102,92 @@ def test_old_run_directories_are_pruned_and_other_entries_left_alone(_runs_in_tm
     assert fresh.exists() and other.exists()
 
 
+# ------------------------------------------------------------------------------- the hub
+@pytest.fixture
+def _no_hub(monkeypatch):
+    """No hub open and none asked for, whatever the machine or the last test did."""
+    for name in ("polled", "opened"):
+        monkeypatch.setitem(watch_server._HUB, name, 0.0)
+    monkeypatch.delenv("AGENT_INTERN_WATCH_HUB", raising=False)
+    monkeypatch.delenv("AGY_WATCH_ALWAYS_NEW", raising=False)
+    watch_server._WATCH_RUNS.clear()
+    yield
+    watch_server._WATCH_RUNS.clear()
+
+
+def test_the_hub_lists_every_run_and_swarm_of_the_session(_no_hub):
+    first = watch_server._watch_begin("first", 10.0, prompt="secret prompt", backend="codex")
+    watch_server._watch_finish(first, "done", "secret answer", 3.0)
+    run, cards = swarm_watch.init(["a", "b"], ["r"] * 2, 20.0, backends=["codex", "agy"])
+    swarm_watch.worker_update(cards[0], status="working", started=21.0)
+    swarm_watch.worker_finish(cards[0], "error", "boom", 4.0)
+    second = watch_server._watch_begin("second", 30.0)
+    assert second == first  # the slot is reused ...
+
+    new, swarm_item, old = watch_server._hub_payload()["items"]  # ... the run before is kept
+    assert [new["title"], old["title"], old["status"]] == ["second", "first", "done"]
+    assert (swarm_item["kind"], swarm_item["title"]) == ("swarm", "Swarm of 2")
+    assert (swarm_item["status"], swarm_item["elapsed"]) == ("working", 5.0)
+    assert [w["status"] for w in swarm_item["workers"]] == ["error", "queued"]
+    assert "secret" not in json.dumps([new, swarm_item, old])  # only what the list shows
+    # A key names the same run whatever slot it is in, so a page showing it stays on it.
+    assert watch_server._watch_snapshot(old["key"])["answer"] == "secret answer"
+    assert watch_server._watch_snapshot(new["key"])["title"] == "second"
+    assert swarm_watch._snapshot(swarm_item["key"])["workers"][1]["label"] == "b"
+
+    swarm_watch.end(run)
+    swarm_watch.init(["c"], ["r"], 40.0)
+    items = watch_server._hub_payload()["items"]
+    assert [i["title"] for i in items] == ["Swarm of 1", "second", "Swarm of 2", "first"]
+    assert items[2]["status"] == "error" and items[2]["key"] == swarm_item["key"]
+
+
+def test_only_the_newest_ended_runs_are_kept(_no_hub, monkeypatch):
+    monkeypatch.setattr(watch_server, "_KEEP_ENDED", 2)
+    for i in range(6):
+        rid = watch_server._watch_begin(f"run {i}", 1000.0 + i)
+        watch_server._watch_finish(rid, "done", "x", 1.0)
+    titles = [i["title"] for i in watch_server._hub_payload()["items"]]
+    assert titles[:3] == ["run 5", "run 4", "run 3"] and len(titles) <= 4
+
+
+def test_an_open_hub_takes_the_place_of_the_other_windows(_no_hub, monkeypatch):
+    opened = []
+    monkeypatch.setattr(swarm_watch, "_launch", lambda url, *geo: opened.append(url))
+    monkeypatch.setattr(watch_server, "_chromium_app_browsers", list)
+    monkeypatch.setattr(watch_server.webbrowser, "open", lambda url, **k: opened.append(url))
+
+    def both():
+        opened.clear()
+        watch_server._open_watch_window("http://single/", watch_server._watch_begin("t", 1.0))
+        swarm_watch.open_window(swarm_watch.init(["p"], ["r"], 1.0)[0])
+        return [u.split("?")[0].split("/", 3)[3] for u in opened]
+
+    assert both() == ["", "swarm/"]  # no hub: a window each, as ever
+    watch_server._hub_payload()  # a hub asks for its list
+    assert both() == []
+    monkeypatch.setenv("AGY_WATCH_ALWAYS_NEW", "1")
+    assert both() == ["", "swarm/"]
+    monkeypatch.delenv("AGY_WATCH_ALWAYS_NEW")
+    watch_server._HUB["polled"] = 0.0  # it was closed
+    monkeypatch.setenv("AGENT_INTERN_WATCH_HUB", "1")
+    assert both() == ["hub"]  # one hub for the two of them
+
+
+def test_a_hub_that_cannot_open_leaves_the_run_its_own_window(_no_hub, monkeypatch):
+    opened = []
+
+    def boom(*a):
+        raise OSError("disk full")
+
+    monkeypatch.setenv("AGENT_INTERN_WATCH_HUB", "1")
+    monkeypatch.setattr(swarm_watch, "_launch", boom)
+    monkeypatch.setattr(watch_server, "_chromium_app_browsers", list)
+    monkeypatch.setattr(watch_server.webbrowser, "open", lambda url, **k: opened.append(url))
+    watch_server._open_watch_window("http://single/")
+    assert opened == ["http://single/"]
+
+
 # ----------------------------------------------- viewer security headers and profile cleanup
 def _viewer_get(port, path, host=None):
     import http.client
@@ -2121,7 +2212,8 @@ def _assert_security_headers(headers):
         "script-src 'unsafe-inline'",
         "connect-src 'self'",
         "img-src 'self' data:",
-        "frame-ancestors 'none'",
+        "frame-src 'self'",
+        "frame-ancestors 'self'",
         "base-uri 'none'",
     ):
         assert part in csp
@@ -2130,12 +2222,12 @@ def _assert_security_headers(headers):
 def test_swarm_viewer_responses_carry_security_headers():
     port = swarm_watch.ensure_server()
     k = server._WATCH_TOKEN
-    for path in (f"/?k={k}", f"/events?k={k}", f"/worker?k={k}", f"/image?p=nope&k={k}"):
-        status, headers = _viewer_get(port, path)
-        assert status in (200, 404)
+    for page in ("", "events", "worker", "image"):
+        status, headers = _viewer_get(port, f"/swarm/{page}?p=nope&k={k}")
+        assert status == (404 if page == "image" else 200)
         _assert_security_headers(headers)
     # a refused request carries them too
-    status, headers = _viewer_get(port, "/events?k=wrong")
+    status, headers = _viewer_get(port, "/swarm/events?k=wrong")
     assert status == 403
     _assert_security_headers(headers)
 
@@ -2166,7 +2258,9 @@ def test_the_policy_still_allows_what_the_pages_do():
         for p in dict(watch_ui.SECURITY_HEADERS)["Content-Security-Policy"].split("; ")
     )
     assert "'unsafe-inline'" in csp["script-src"] and "'unsafe-inline'" in csp["style-src"]
-    for html in (swarm_watch._HTML, swarm_watch._WORKER_HTML, server._watch_html()):
+    assert csp["frame-src"] == "'self'"  # the hub frames the other pages
+    pages = (swarm_watch._HTML, swarm_watch._WORKER_HTML, server._watch_html(), hub_page.PAGE)
+    for html in pages:
         assert not re.search(r"<script[^>]+src=|<link[^>]+href=|@import|<iframe", html)
         assert not re.search(r"""fetch\(["']https?:""", html)
 
@@ -2315,7 +2409,7 @@ def test_stop_all_ends_the_swarm_as_cancelled_not_failed(hanging_codex, monkeypa
     assert _until(lambda: len(procs) == 2 and _statuses()[:2] == ["working"] * 2)
     base = f"http://127.0.0.1:{swarm_watch.ensure_server()}"
     started = repr(swarm_watch._snapshot("main")["started"])
-    path = f"{base}/stop?run=main&started={started}&k={server._WATCH_TOKEN}"
+    path = f"{base}/swarm/stop?run=main&started={started}&k={server._WATCH_TOKEN}"
 
     def post(url, **headers):
         req = urllib.request.Request(url, method="POST", headers=headers)

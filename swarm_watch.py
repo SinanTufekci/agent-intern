@@ -1,7 +1,7 @@
 """Multi-channel live "watch" dashboard for the swarms.
 
-The single-worker watch mode keys its state by run id (watch_server._WATCH_RUNS), one
-shared server, per-run windows. This does the same one level up: each swarm run has
+The single-worker watch mode keys its state by run id (watch_server._WATCH_RUNS), with
+per-run windows. This does the same one level up, on the same local server: each swarm run has
 its own state in _RUNS and its own dashboard window, which lists that run's N workers
 vertically — each row shows the repo, the prompt, a short snippet of the *latest*
 operation, and a per-worker time bar. As there, swarms that run one after another
@@ -18,6 +18,7 @@ circular import.
 from __future__ import annotations
 
 import atexit
+import itertools
 import json
 import os
 import shutil
@@ -28,25 +29,20 @@ import time
 import uuid
 import webbrowser
 from collections.abc import Callable
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
+from urllib.parse import parse_qs, urlparse
 
 import proc_tree
 import server
 import watch_ui
-from server import (
-    _chromium_app_browsers,
-    _detect_image_format,
-    _env_truthy,
-    _watch_authorized,
-)
-from watch_server import _ended_early, _same_start, _watch_same_origin
+from server import _chromium_app_browsers, _env_truthy
+from watch_server import _KEEP_ENDED, _ended_early, _hub_takes_over, _same_start, _send_image
 
 _MAIN = "main"
 _RUNS: dict[str, dict] = {}  # run id -> that swarm's state, oldest first
 _IDLE: dict = {"id": "", "started": 0.0, "timeout": 0.0, "ended": True, "workers": []}
 _LOCK = threading.Lock()
-_SERVER: Optional[tuple] = None  # (httpd, port)
+_KEYS = itertools.count(1)  # a swarm's own name for the hub, whatever slot it is in
 _CF = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 # An open dashboard polls /events a few times a second; each run keeps its last poll so
@@ -96,13 +92,13 @@ class Card(int):
 
 
 def _evict_locked(now: float) -> None:
-    """Drop finished, unwatched non-main runs so the map can't grow without bound."""
-    for rid in [
-        r
-        for r, s in _RUNS.items()
-        if r != _MAIN and s["ended"] and now - max(s["last_poll"], s["ended_at"]) > 60
-    ]:
-        _RUNS.pop(rid)
+    """Keep the newest _KEEP_ENDED finished swarms, and any whose window is still open, so
+    the map can't grow without bound."""
+    ended = [r for r, s in _RUNS.items() if r != _MAIN and s["ended"]]
+    ended.sort(key=lambda r: _RUNS[r]["started"], reverse=True)
+    for rid in ended[_KEEP_ENDED:]:
+        if now - max(_RUNS[rid]["last_poll"], _RUNS[rid]["ended_at"]) > 60:
+            _RUNS.pop(rid)
 
 
 def init(
@@ -151,9 +147,13 @@ def init(
         else:
             # keep the open window's poll time so open_window can reuse it
             rid, last_poll = _MAIN, (main["last_poll"] if main else 0.0)
-        _RUNS.pop(rid, None)  # re-insert last: the newest run is the last one
-        _RUNS[rid] = {
+            _RUNS.pop(_MAIN, None)
+            if main is not None:  # the hub still shows the swarm before
+                main["id"] = main["key"]
+                _RUNS[main["key"]] = main
+        _RUNS[rid] = {  # the newest run is the last one
             "id": rid,
+            "key": f"s{next(_KEYS)}",
             "started": start,
             "timeout": timeout,
             "ended": False,
@@ -190,7 +190,7 @@ def stop_workers(run: str, started: str, index: Optional[int] = None) -> bool:
     A working one is ended by killing its agent; its runner then reports it through
     worker_finish. A queued one never starts (see swarm._run_card)."""
     with _LOCK:
-        st = _RUNS.get(run)
+        st = _run_locked(run)
         if st is None or not _same_start(started, st["started"]):
             return False
         calls = []
@@ -207,10 +207,10 @@ def stop_workers(run: str, started: str, index: Optional[int] = None) -> bool:
 
 
 def _run_locked(run: Optional[str]) -> Optional[dict]:
-    """The state of `run`, or of the newest run when it is None."""
+    """The state of `run` (its slot, or its key), or of the newest run when it is None."""
     if run is None:
         return next(reversed(_RUNS.values()), None)
-    return _RUNS.get(run)
+    return _RUNS.get(run) or next((s for s in _RUNS.values() if s["key"] == run), None)
 
 
 def _worker_locked(index: int) -> Optional[dict]:
@@ -266,6 +266,32 @@ def _snapshot(run: Optional[str] = None) -> dict:
         return json.loads(json.dumps({k: v for k, v in st.items() if k != "calls"}))
 
 
+def hub_items() -> list[dict]:
+    """This session's swarms for the hub's list (watch_server._hub_payload)."""
+    fields = ("index", "label", "backend", "status", "elapsed")
+    items = []
+    with _LOCK:
+        for st in _RUNS.values():
+            ws = st["workers"]
+            states = {w["status"] for w in ws}
+            bad = "error" if "error" in states else "stopped" if "stopped" in states else "done"
+            ends = [w["started"] + w["elapsed"] for w in ws if w.get("started")]
+            items.append(
+                {
+                    "kind": "swarm",
+                    "key": st["key"],
+                    "title": f"{'Jury' if st['scores'] else 'Swarm'} of {len(ws)}",
+                    "status": bad if st["ended"] else "working",
+                    "started": st["started"],
+                    "elapsed": max(ends) - st["started"] if ends else 0.0,
+                    "workers": [
+                        {**{f: w[f] for f in fields}, "started": w.get("started", 0.0)} for w in ws
+                    ],
+                }
+            )
+    return items
+
+
 def _mark_poll(run: str) -> None:
     with _LOCK:
         st = _RUNS.get(run)
@@ -278,106 +304,46 @@ def _allowed_images() -> set:
         return {w["image"] for st in _RUNS.values() for w in st["workers"] if w["image"]}
 
 
-# ------------------------------------------------------------------- HTTP server
+# ------------------------------------------------------------------- HTTP
 def ensure_server() -> int:
-    global _SERVER
-    if _SERVER is not None:
-        return _SERVER[1]
+    """The port of the watch server, which serves these pages under /swarm/."""
+    return server._ensure_watch_server()
 
-    class _H(BaseHTTPRequestHandler):
-        def log_message(self, *a):  # silence
-            pass
 
-        def end_headers(self):  # every response, including 403 and 404
-            watch_ui.send_security_headers(self)
-            super().end_headers()
+def handle_get(handler, path: str) -> None:
+    """Answer a GET for `path`, what is left after /swarm. watch_server has already checked
+    the Host and the token: this dashboard exposes every worker's prompt and steps at once."""
+    url = urlparse(path)
+    q = parse_qs(url.query)
+    run = q.get("run", [_MAIN])[0]
+    if url.path == "/events":
+        if "i" not in q:  # a worker's own window is no sign the dashboard is open
+            _mark_poll(run)
+        handler._send(json.dumps(_snapshot(run)).encode("utf-8"), "application/json")
+    elif url.path == "/open":
+        try:
+            idx = int(q.get("i", ["-1"])[0])
+        except ValueError:
+            idx = -1
+        if 0 <= idx < len(_snapshot(run)["workers"]):
+            threading.Thread(target=open_worker_window, args=(idx, run), daemon=True).start()
+        handler._send(b'{"ok":true}', "application/json")
+    elif url.path == "/worker":
+        handler._send(_WORKER_HTML.encode("utf-8"), "text/html; charset=utf-8")
+    elif url.path == "/image":
+        path = q.get("p", [""])[0]
+        _send_image(handler, path if path in _allowed_images() else "")
+    else:
+        handler._send(_HTML.encode("utf-8"), "text/html; charset=utf-8")
 
-        def _send(self, body: bytes, ctype: str):
-            self.send_response(200)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
 
-        def do_GET(self):  # noqa: N802
-            # Same guard as the single-run viewer: loopback Host + the process
-            # token. This dashboard exposes every worker's prompt and steps at
-            # once, so it is the bigger of the two leaks. See _watch_authorized.
-            if not _watch_authorized(self.headers.get("Host"), self.path):
-                self.send_response(403)
-                self.end_headers()
-                return
-            from urllib.parse import parse_qs, urlparse
-
-            q = parse_qs(urlparse(self.path).query)
-            run = q.get("run", [_MAIN])[0]
-            if self.path.startswith("/events"):
-                if "i" not in q:  # a worker's own window is no sign the dashboard is open
-                    _mark_poll(run)
-                self._send(json.dumps(_snapshot(run)).encode("utf-8"), "application/json")
-            elif self.path.startswith("/open"):
-                try:
-                    idx = int(q.get("i", ["-1"])[0])
-                except ValueError:
-                    idx = -1
-                if 0 <= idx < len(_snapshot(run)["workers"]):
-                    threading.Thread(
-                        target=open_worker_window, args=(idx, run), daemon=True
-                    ).start()
-                self._send(b'{"ok":true}', "application/json")
-            elif self.path.startswith("/worker"):
-                self._send(_WORKER_HTML.encode("utf-8"), "text/html; charset=utf-8")
-            elif self.path.startswith("/image"):
-                # `p`, not the bare query string: the token shares the query now.
-                path = q.get("p", [""])[0]
-                fmt = (
-                    _detect_image_format(path)
-                    if path in _allowed_images() and os.path.isfile(path)
-                    else None
-                )
-                if fmt:
-                    mime = {
-                        "JPEG": "image/jpeg",
-                        "PNG": "image/png",
-                        "GIF": "image/gif",
-                        "WEBP": "image/webp",
-                    }[fmt]
-                    with open(path, "rb") as fh:
-                        self._send(fh.read(), mime)
-                else:
-                    self.send_response(404)
-                    self.end_headers()
-            else:
-                self._send(_HTML.encode("utf-8"), "text/html; charset=utf-8")
-
-        def do_POST(self):  # noqa: N802
-            # The one request that changes anything: /stop, for one worker or for all.
-            from urllib.parse import parse_qs, urlparse
-
-            url = urlparse(self.path)
-            q = parse_qs(url.query)
-            if not (
-                _watch_authorized(self.headers.get("Host"), self.path)
-                and _watch_same_origin(self.headers)
-            ):
-                code = 403
-            elif url.path != "/stop":
-                code = 404
-            else:
-                try:
-                    idx = int(q["i"][0]) if "i" in q else None
-                    ok = stop_workers(q.get("run", [""])[0], q.get("started", [""])[0], idx)
-                except ValueError:
-                    ok = False
-                code = 204 if ok else 409
-            self.send_response(code)
-            self.end_headers()
-
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _H)
-    port = httpd.server_address[1]
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    _SERVER = (httpd, port)
-    return port
+def handle_stop(q: dict) -> bool:
+    """POST /swarm/stop, for one worker or for all; watch_server has checked its origin."""
+    try:
+        idx = int(q["i"][0]) if "i" in q else None
+        return stop_workers(q.get("run", [""])[0], q.get("started", [""])[0], idx)
+    except ValueError:
+        return False
 
 
 def _port() -> int:
@@ -527,10 +493,13 @@ def open_window(run: str = _MAIN) -> None:
     Reuses an already-open dashboard (detected via recent /events polls) so repeated
     swarm runs don't pile up browser windows; the open page rebuilds itself for the
     new run. A swarm that runs beside another has its own id, so it gets its own window.
+    While the hub is open the swarm shows there instead.
     Set AGY_WATCH_ALWAYS_NEW=1 to force a fresh window each time."""
     try:
+        if _hub_takes_over():
+            return
         port = _port()
-        url = f"http://127.0.0.1:{port}/?run={run}&k={server._WATCH_TOKEN}"
+        url = f"http://127.0.0.1:{port}/swarm/?run={run}&k={server._WATCH_TOKEN}"
         # Log, never print: stdout is the MCP JSON-RPC stream. The token stays out of the log.
         if _dashboard_is_live(run) and not _env_truthy("AGY_WATCH_ALWAYS_NEW"):
             server.log.debug("swarm dashboard already open on port %d; reusing it", port)
@@ -547,7 +516,7 @@ def open_worker_window(index: int, run: str = _MAIN) -> None:
         left, top = _RUNS[run]["window"] if run in _RUNS else _WINDOW_AT
     x = left + _WINDOW[0] + 14
     y = top + index * 28  # slight cascade so multiple detail windows don't fully overlap
-    url = f"http://127.0.0.1:{_port()}/worker?run={run}&i={index}&k={server._WATCH_TOKEN}"
+    url = f"http://127.0.0.1:{_port()}/swarm/worker?run={run}&i={index}&k={server._WATCH_TOKEN}"
     _launch(url, 680, 820, x, y)
 
 
@@ -639,6 +608,7 @@ header{flex:none;padding:12px 12px 11px;background:var(--glass);border-bottom:1p
   <div><div class="name">Agent Swarm</div><div class="subt" id="subt">connecting…</div></div>
   <button type="button" class="stop" id="stop" hidden></button>
   <div class="clock" id="clockw"><span id="clockic"></span><span id="clock">0s</span></div>
+  <button type="button" class="hub" id="hub"></button>
  </div>
  <div class="stats">
   <div class="stat run" id="n_working"><b>0</b><span>running</span></div>
@@ -659,9 +629,13 @@ header{flex:none;padding:12px 12px 11px;background:var(--glass);border-bottom:1p
     + r"""
 const RUN=encodeURIComponent(Q.get("run")||"main");
 let started=null,nWork=0,timeout=0,statuses={},fails=0,scoresKey="";
-function openWorker(i){fetch("/open?run="+RUN+"&i="+i+"&k="+K,{cache:"no-store"}).catch(()=>{});}
-const stopUrl=i=>()=>"/stop?run="+RUN+(i==null?"":"&i="+i)+"&started="+started+"&k="+K;
+function openWorker(i){
+ if(FRAMED){parent.postMessage({worker:i},location.origin);return;}
+ fetch("open?run="+RUN+"&i="+i+"&k="+K,{cache:"no-store"}).catch(()=>{});
+}
+const stopUrl=i=>()=>"stop?run="+RUN+(i==null?"":"&i="+i)+"&started="+started+"&k="+K;
 stopButton($("stop"),"Stop all","Stop every agent that has not finished",stopUrl(null));
+let hubKey="";hubButton(()=>hubKey);
 function now(){return Date.now()/1000;}
 const ends=st=>st==="done"||st==="error"||st==="stopped";
 // A working worker's clock runs locally from its start time, so it moves between
@@ -791,7 +765,7 @@ function header(s){
 }
 async function tick(){
  let s=null;
- try{const r=await fetch("/events?run="+RUN+"&k="+K,{cache:"no-store"});if(r.ok)s=await r.json();}catch(e){}
+ try{const r=await fetch("events?run="+RUN+"&k="+K,{cache:"no-store"});if(r.ok)s=await r.json();}catch(e){}
  if(!s){
   if(++fails>=3){
    $("clockw").className="clock lost";setHtml($("clockic"),"lost",IC.warn);
@@ -799,7 +773,7 @@ async function tick(){
   }
   setTimeout(tick,fails>=3?2000:400);return;
  }
- fails=0;
+ fails=0;hubKey=s.key;
  if(s.started!==started){started=s.started;nWork=s.workers.length;timeout=s.timeout||0;build(s.workers);}
  s.workers.forEach(paintWorker);
  paintScores(s.scores);
@@ -820,7 +794,8 @@ _WORKER_HTML = watch_ui.page(
     r"""
 const IDX=parseInt(Q.get("i")||"0",10),RUN=encodeURIComponent(Q.get("run")||"main");
 let started=null,seen=0,fin=false,fails=0;
-initStop("Stop this agent",()=>"/stop?run="+RUN+"&i="+IDX+"&started="+started+"&k="+K);
+let hubKey="";hubButton(()=>hubKey+":"+IDX);
+initStop("Stop this agent",()=>"stop?run="+RUN+"&i="+IDX+"&started="+started+"&k="+K);
 function rebuild(w,back){
  resetChat();seen=0;fin=false;
  if(!w){emptyState("Worker "+IDX+" is not part of the current swarm");return;}
@@ -829,10 +804,10 @@ function rebuild(w,back){
 }
 async function tick(){
  let s=null;
- try{const r=await fetch("/events?run="+RUN+"&i="+IDX+"&k="+K,{cache:"no-store"});if(r.ok)s=await r.json();}catch(e){}
+ try{const r=await fetch("events?run="+RUN+"&i="+IDX+"&k="+K,{cache:"no-store"});if(r.ok)s=await r.json();}catch(e){}
  if(!s){if(++fails>=3&&!fin)setState("lost");}
  else{
-  fails=0;
+  fails=0;hubKey=s.key;
   const w=s.workers[IDX],back=w?bkName(w.backend):"agy";
   if(w){
    TITLE="Intern · "+(w.repo?w.repo+" · ":"")+(w.label||("Worker "+IDX));

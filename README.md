@@ -346,7 +346,8 @@ its narration, the real commands it runs, then the answer or the finished image.
 </table>
 
 <sub>Swarms get a dashboard too (the animation near the top): one card per worker, and a click pops that
-agent into its own window.
+agent into its own window. Prefer one window? The button at its top right gathers every watched run of the
+session, and the usage statistics, in one place.
 <a href="https://github.com/SinanTufekci/agent-intern/blob/main/docs/watch-and-swarm.md">More on watch mode and swarms →</a></sub>
 
 ### Ready-made panels

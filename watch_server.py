@@ -4,7 +4,8 @@ Every watched run (any backend) records its steps here, keyed by run id, and a
 small page served on 127.0.0.1 polls them (see watch_ui for the page itself).
 _StreamWatch and _WatchFeed turn agy's output into those steps; the other
 backends' tool modules feed them directly. swarm_watch is the swarm's
-counterpart and shares this module's access check.
+counterpart: its pages are served here too, under /swarm/. /hub is one window around all of
+them (see hub_page): every watched run and swarm of this session, and the statistics.
 
 This was a section of server.py. server re-imports every name here, so code and
 tests written against server.<name> keep working. One difference: code in this
@@ -13,6 +14,7 @@ watch_server._chromium_app_browsers) to change what this module sees.
 """
 
 import hmac
+import itertools
 import json
 import os
 import secrets
@@ -26,6 +28,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 
+import hub_page
 import proc_tree
 import watch_ui
 
@@ -34,7 +37,11 @@ import watch_ui
 # at once — they don't share _AGY_LOCK) each get their own window + state instead of
 # clobbering one shared one. Sequential runs reuse the "main" slot and its open
 # window; a run that starts while "main" is still working gets a fresh id + window.
+# A run also has a "key" of its own that never changes, by which the hub knows it: when the
+# next run takes over "main", the one before stays in the map under its key.
 _MAIN = "main"
+_KEYS = itertools.count(1)
+_KEEP_ENDED = 30  # how many finished runs the hub can still show; in memory only
 _WATCH_RUNS: dict[str, dict] = {}
 _WATCH_LOCK = threading.Lock()
 _WATCH_CALLS: dict[str, proc_tree.Call] = {}  # run id -> the tool call Stop ends
@@ -45,6 +52,7 @@ _VIEWER_ALIVE_S = 4.0  # a /events poll within this window means a viewer is sti
 def _watch_state(rid, title, start, timeout, backend, prompt, history, last_poll, model="") -> dict:
     return {
         "id": rid,
+        "key": f"r{next(_KEYS)}",  # this run's own name, whatever slot it is in
         "title": title,  # short single-line caption (first prompt line, ≤200 chars)
         "prompt": prompt or title,  # the FULL untruncated prompt, shown in the bubble
         "history": list(history or []),  # prior turns (continue mode); [] for a fresh ask
@@ -79,15 +87,20 @@ _WATCH_IDLE = {
 
 
 def _watch_evict_locked(now: float) -> None:
-    """Drop finished, unwatched non-main runs so the map can't grow without bound."""
-    stale = [
-        r
-        for r, s in _WATCH_RUNS.items()
-        if r != _MAIN and s["status"] != "working" and now - s["last_poll"] > 60
-    ]
-    for rid in stale:
-        _WATCH_RUNS.pop(rid, None)
-        _WATCH_CALLS.pop(rid, None)
+    """Keep the newest _KEEP_ENDED finished runs, and any whose window is still open, so
+    the map can't grow without bound."""
+    ended = [r for r, s in _WATCH_RUNS.items() if r != _MAIN and s["status"] != "working"]
+    ended.sort(key=lambda r: _WATCH_RUNS[r]["started"], reverse=True)
+    for rid in ended[_KEEP_ENDED:]:
+        if now - _WATCH_RUNS[rid]["last_poll"] > 60:
+            _WATCH_RUNS.pop(rid)
+            _WATCH_CALLS.pop(rid, None)
+
+
+def _watch_find_locked(rid: str) -> Optional[dict]:
+    """The run in slot `rid`, or the one whose key it is."""
+    st = _WATCH_RUNS.get(rid)
+    return st or next((s for s in _WATCH_RUNS.values() if s.get("key") == rid), None)
 
 
 def _watch_begin(
@@ -114,6 +127,9 @@ def _watch_begin(
         else:
             # keep the open window's poll time so _open_watch_window can reuse it
             rid, last_poll = _MAIN, (main["last_poll"] if main else 0.0)
+            if main is not None and "key" in main:  # the hub still shows the run before
+                main["id"] = main["key"]
+                _WATCH_RUNS[main["key"]] = main
         _WATCH_RUNS[rid] = _watch_state(
             rid, title, start, timeout, backend, prompt, history, last_poll, model
         )
@@ -181,7 +197,8 @@ def _watch_stop(rid: str, started: str) -> bool:
     """Stop the agent of run `rid`, if it is still the run that began at `started` and is
     still working. The runner then ends the run as "stopped" through _watch_finish."""
     with _WATCH_LOCK:
-        st, call = _WATCH_RUNS.get(rid), _WATCH_CALLS.get(rid)
+        st = _watch_find_locked(rid)
+        call = _WATCH_CALLS.get(st["id"]) if st else None
         if st is None or call is None or st["status"] != "working":
             return False
         if not _same_start(started, st["started"]):
@@ -204,7 +221,7 @@ def _watch_finish(rid: str, status: str, answer: str, elapsed: float) -> None:
 
 def _watch_snapshot(rid: str = _MAIN) -> dict:
     with _WATCH_LOCK:
-        st = _WATCH_RUNS.get(rid)
+        st = _watch_find_locked(rid)
         if st is None:
             return dict(_WATCH_IDLE)
         snap = dict(st)
@@ -217,6 +234,58 @@ def _watch_mark_poll(rid: str) -> None:
         st = _WATCH_RUNS.get(rid)
         if st is not None:
             st["last_poll"] = time.time()
+
+
+# ---------------------------------------------------------------------- the hub
+_HUB = {"polled": 0.0, "opened": 0.0}  # when its page last asked, when we last opened one
+_HUB_ENV = "AGENT_INTERN_WATCH_HUB"
+_HUB_WINDOW = (1180, 800)
+
+
+def _hub_payload() -> dict:
+    """What /hub.json serves: every run and swarm of this session, newest first. Only what
+    the list shows; the page beside it reads the rest from /events as a window would."""
+    fields = ("key", "title", "backend", "model", "status", "started", "elapsed")
+    with _WATCH_LOCK:
+        _HUB["polled"] = time.time()
+        items = [
+            {"kind": "run", **{f: st[f] for f in fields}}
+            for st in _WATCH_RUNS.values()
+            if "key" in st
+        ]
+    swarms = sys.modules.get("swarm_watch")  # not loaded until a swarm is watched
+    if swarms is not None:
+        items += swarms.hub_items()
+    items.sort(key=lambda i: i["started"], reverse=True)
+    return {"items": items}
+
+
+def _hub_live() -> bool:
+    """Whether a hub is open, or is just being opened: runs then show up in it, and need no
+    window of their own."""
+    now = time.time()
+    return now - _HUB["polled"] < _VIEWER_ALIVE_S or now - _HUB["opened"] < 10
+
+
+def _hub_takes_over() -> bool:
+    """True when the run about to open a window shows in the hub instead: one is open, or
+    AGENT_INTERN_WATCH_HUB asks for one, which this then opens."""
+    if server._env_truthy("AGY_WATCH_ALWAYS_NEW"):
+        return False
+    if _hub_live():
+        return True
+    if not server._env_truthy(_HUB_ENV):
+        return False
+    import swarm_watch
+
+    _HUB["opened"] = time.time()  # first: a run starting meanwhile must not open another
+    try:
+        port = _ensure_watch_server()
+        swarm_watch._launch(f"http://127.0.0.1:{port}/hub?k={_WATCH_TOKEN}", *_HUB_WINDOW)
+    except Exception:
+        _HUB["opened"] = 0.0
+        raise
+    return True
 
 
 # Per-process secret for the watch viewer. The bridge embeds it in every URL it
@@ -473,6 +542,7 @@ document.addEventListener("keydown",e=>{
 });
 const RID=Q.get("id")||"main";
 let started=null,seen=0,fin=false,fails=0;
+let hubKey="";hubButton(()=>hubKey);
 initStop("Stop this agent",()=>"/stop?id="+encodeURIComponent(RID)+"&started="+started+"&k="+K);
 function rebuild(s,back){
  resetChat();seen=0;fin=false;
@@ -491,7 +561,7 @@ async function tick(){
  }catch(e){}
  if(!s){if(++fails>=3&&!fin)setState("lost");}
  else{
-  fails=0;
+  fails=0;hubKey=s.key||"";
   const back=bkName(s.backend);
   TITLE="Agent Intern · "+back;
   setAgent(s.backend,null,s.model);
@@ -526,6 +596,18 @@ def _watch_html() -> str:
     return _WATCH_HTML.replace("__WIN_W__", str(w)).replace("__WIN_H__", str(h))
 
 
+def _send_image(handler, path: str) -> None:
+    """Answer with the image at `path`, or 404 if it is "" or not an image."""
+    fmt = server._detect_image_format(path) if path and os.path.isfile(path) else None
+    if not fmt:
+        handler.send_response(404)
+        handler.end_headers()
+        return
+    mime = {"JPEG": "image/jpeg", "PNG": "image/png", "GIF": "image/gif", "WEBP": "image/webp"}
+    with open(path, "rb") as fh:
+        handler._send(fh.read(), mime[fmt])
+
+
 def _ensure_watch_server() -> int:
     """Lazily start the localhost watch server (once per process); return its port.
 
@@ -558,7 +640,15 @@ def _ensure_watch_server() -> int:
                 self.send_response(403)
                 self.end_headers()
                 return
-            if self.path.startswith("/events"):
+            if self.path.startswith("/swarm/"):
+                import swarm_watch
+
+                swarm_watch.handle_get(self, self.path[len("/swarm") :])
+            elif self.path.startswith("/hub.json"):
+                self._send(json.dumps(_hub_payload()).encode("utf-8"), "application/json")
+            elif self.path.startswith("/hub"):
+                self._send(hub_page.PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            elif self.path.startswith("/events"):
                 from urllib.parse import parse_qs, urlparse
 
                 rid = parse_qs(urlparse(self.path).query).get("id", [_MAIN])[0]
@@ -588,23 +678,7 @@ def _ensure_watch_server() -> int:
                 # so the path must be a named parameter rather than "everything
                 # after the ?".
                 path = parse_qs(urlparse(self.path).query).get("p", [""])[0]
-                fmt = (
-                    server._detect_image_format(path)
-                    if _watch_image_allowed(path) and os.path.isfile(path)
-                    else None
-                )
-                if fmt:
-                    mime = {
-                        "JPEG": "image/jpeg",
-                        "PNG": "image/png",
-                        "GIF": "image/gif",
-                        "WEBP": "image/webp",
-                    }[fmt]
-                    with open(path, "rb") as fh:
-                        self._send(fh.read(), mime)
-                else:
-                    self.send_response(404)
-                    self.end_headers()
+                _send_image(self, path if _watch_image_allowed(path) else "")
             else:
                 self._send(_watch_html().encode("utf-8"), "text/html; charset=utf-8")
 
@@ -619,6 +693,10 @@ def _ensure_watch_server() -> int:
                 and _watch_same_origin(self.headers)
             ):
                 code = 403
+            elif url.path == "/swarm/stop":
+                import swarm_watch
+
+                code = 204 if swarm_watch.handle_stop(q) else 409
             elif url.path != "/stop":
                 code = 404
             else:
@@ -693,8 +771,13 @@ def _open_watch_window(url: str, rid: str = _MAIN) -> None:
 
     Reuses an already-open viewer for this run's slot (detected via recent /events
     polls) so repeated SEQUENTIAL watch calls don't pile up windows; a concurrent run
-    got its own id upstream, so it opens its own window here. Set AGY_WATCH_ALWAYS_NEW=1
-    to force a fresh window every time."""
+    got its own id upstream, so it opens its own window here. While the hub is open the run
+    shows there instead. Set AGY_WATCH_ALWAYS_NEW=1 to force a fresh window every time."""
+    try:
+        if _hub_takes_over():
+            return
+    except Exception as e:  # noqa: BLE001 - fall back to the run's own window
+        server.log.warning("the hub window could not be opened: %s", type(e).__name__)
     if _watch_viewer_live(rid) and not server._env_truthy("AGY_WATCH_ALWAYS_NEW"):
         server.log.debug("watch viewer already open for %s; reusing instead of a new window", rid)
         return

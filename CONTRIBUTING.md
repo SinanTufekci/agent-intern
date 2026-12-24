@@ -54,6 +54,9 @@ It's a live script that makes real calls on your own subscription, so run it by 
 - **The watch viewer is `watch_server.py`** (its page is `watch_ui.py`). `server.py` re-imports its
   names, so `server._watch_begin` and the rest still work, but code inside `watch_server.py` calls
   its own names: to change what it sees, patch `watch_server.<name>`, not `server.<name>`.
+- **The watch pages share one local server**, `watch_server.py`: single runs at `/`, `swarm_watch.py`'s under
+  `/swarm/`, `stats_page.py`'s at `/stats`, and `hub_page.py`'s at `/hub`, which frames the others. Their look and shared
+  script are in `watch_ui.py`.
 - **Usage statistics are `stats.py`, `stats_tools.py` and `stats_page.py`.** One FastMCP middleware
   (`stats_tools.StatsMiddleware`, added in `server.py`) records every delegated call as a line of
   numbers in `~/.agent-intern/stats.jsonl`: never a prompt, an answer, a path or raw error text, only

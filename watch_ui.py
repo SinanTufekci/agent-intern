@@ -128,6 +128,9 @@ kbd{font:600 10px/1 var(--mono);background:var(--s2);border:1px solid var(--bd);
 .stop:hover{color:var(--rtx);border-color:rgb(var(--r)/.45);background:rgb(var(--r)/.08)}
 .stop.armed{color:#fff;background:#c02c2c;border-color:#c02c2c}
 .stop:disabled{cursor:default;color:var(--tx3);background:transparent;border-color:var(--bd)}
+.hub{flex:none;display:grid;place-items:center;width:27px;height:27px;padding:0;border-radius:9px;background:transparent;border:1px solid var(--bd);color:var(--tx3);cursor:pointer;transition:color .15s,border-color .15s,background .15s}
+.hub:hover{color:var(--tx);border-color:var(--bdh);background:var(--s2)}.hub svg{width:14px;height:14px}
+.framed .hub,.framed .hint{display:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 """
 
@@ -252,6 +255,7 @@ BODY = r"""
    <div class="subt"><span id="bkname">connecting…</span><span class="mdl" id="mdl" hidden></span><span class="repo" id="repo" hidden></span></div></div>
   <div class="chip" id="chip"><span class="ic" id="chipic"></span><span id="st">Connecting</span><span class="budget" id="budget"></span></div>
   <button type="button" class="stop" id="stop" hidden></button>
+  <button type="button" class="hub" id="hub"></button>
  </header>
  <div class="track" id="track"><div class="gfill" id="gfill"></div></div>
 </div>
@@ -303,7 +307,7 @@ function copyText(txt,btn){
 
 BASE_JS = BASE_JS.replace("__LOGOS__", _logo_uris())
 
-# The Stop button, for the pages that watch a run. The stats page has nothing to stop, and
+# The Stop and hub buttons, for the pages that watch a run. The stats page has nothing to stop, and
 # never builds markup from strings, so it goes without.
 STOP_JS = r"""
 // A Stop button: the first press arms it, a second within three seconds sends the stop.
@@ -321,6 +325,15 @@ function stopButton(b,label,name,url){
   fetch(url(),{method:"POST",cache:"no-store"}).then(r=>{if(!r.ok)b._rest();}).catch(b._rest);
  };
  b._rest();return b;
+}
+// Inside the hub a page is one pane of it. On its own it has a button that turns its window
+// into the hub, showing the run `key()` names.
+const FRAMED=parent!==window;
+document.documentElement.classList.toggle("framed",FRAMED);
+function hubButton(key){
+ const b=$("hub"),name="All runs of this session";b.title=name;b.setAttribute("aria-label",name);
+ b.innerHTML=SV('<rect x="2" y="2.5" width="12" height="11" rx="2.5" '+ST+' stroke-width="1.5"/><path d="M6.5 2.5v11M3.9 5.6h.8M3.9 8h.8" '+ST+' stroke-width="1.5"/>');
+ b.onclick=()=>{location.href="/hub?grow=1&sel="+encodeURIComponent(key())+"&k="+K;};
 }
 """
 
@@ -515,7 +528,7 @@ function imageCard(src){const im=el("img","shot");im.alt="The generated image";i
 function showResult(r,back){
  finishTrace(r.status);
  const err=r.status==="error",label={error:"Failed",stopped:"Stopped"}[r.status]||"Answer";let at=null;
- if(r.image)at=imageCard("/image?k="+K+"&p="+encodeURIComponent(r.image));
+ if(r.image)at=imageCard("image?k="+K+"&p="+encodeURIComponent(r.image));
  if(r.answer){const c=botCard(r.answer,label,{copy:r.status==="done",err:err,meta:back+" · "+fmtS(r.elapsed)});at=at||c;}
  if(at)showAnswer(at);
 }
@@ -645,8 +658,8 @@ def page(title: str, script: str, css: str = "", body: str = "") -> str:
 
 
 # ------------------------------------------------------------ response headers
-# Both viewers are one inline-script page that polls its own origin, so the policy can be
-# tight: no outside loads, no framing, and `connect-src 'self'` keeps a script (even an
+# Every page is one inline script that polls its own origin, so the policy can be tight: no
+# outside loads, no frames but the hub's own (same origin), and `connect-src 'self'` keeps a script (even an
 # injected one) from sending what it sees anywhere else. `no-store` keeps prompts and
 # answers out of the browser's disk cache (the single-run viewer uses the user's own profile).
 SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
@@ -656,7 +669,8 @@ SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
     (
         "Content-Security-Policy",
         "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; "
+        "base-uri 'none'",
     ),
 )
 

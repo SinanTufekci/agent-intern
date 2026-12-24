@@ -10,6 +10,21 @@ human-facing summary.
 
 ## [Unreleased]
 
+### Added
+
+- **One window for everything you watch.** The new button at the top right of a watch window or swarm dashboard
+  turns that window into a hub: every watched run and swarm of the session on the left, finished ones included,
+  and the one you pick on the right, with its steps, answer and Stop button. A swarm opens into its workers, and
+  the usage statistics are one click away. While a hub is open, new runs show up in it instead of opening
+  windows of their own. Set `AGENT_INTERN_WATCH_HUB=1` to have `watch=true` open the hub from the start; without it
+  nothing changes. The list lives in the server's memory (the newest 30 finished runs and 30 swarms) and is
+  gone when the server stops.
+
+### Changed
+
+- The swarm dashboard is served by the same local server as the other watch pages, under `/swarm/`, so a session
+  listens on one port, not two. The pages may now be framed by each other, and still by nothing else.
+
 ### Fixed
 
 - **An Antigravity swarm worker that used a sub-agent could return the wrong answer.** agy runs a

@@ -57,6 +57,18 @@ watched `grok_continue` or `opencode_continue` opens without history for the sam
   swarms at once work the same way: a dashboard each.
   If you closed the window, the next run opens a fresh one. Set **`AGY_WATCH_ALWAYS_NEW=1`**
   to force a new window every time.
+- **One window for all of it: the hub.** The button at the top right of a watch window or a swarm
+  dashboard turns that window into the hub. On the left is every watched run and swarm of this
+  session, newest first, finished ones included; on the right is the one you pick, as its own window
+  would show it. A swarm opens into its workers, and **Usage statistics** is the
+  [stats page](tools.md). While a hub is open, new runs show up in it and open no window of their
+  own: the hub moves to a new run by itself, unless the run it shows is still working or you
+  picked an older one. Set **`AGENT_INTERN_WATCH_HUB=1`** in the server's environment to have
+  `watch=true` open the hub from the start. Only runs started with `watch=true` are listed, and only
+  this server's: two hosts open at once have a hub each. The list is kept in memory, the
+  newest 30 finished runs and 30 finished swarms, and ends with the server.
+
+  <img src="../assets/watch-hub.png" width="100%" alt="The hub: on the left, Usage statistics, then a swarm of two workers and an opencode run, each with its status and time; on the right, the swarm's dashboard with both cards finished and the first words of their answers">
 - **Stop button.** A run you no longer want can be ended from its window: press **Stop**, then
   press it again within three seconds. The agent's whole process tree is killed, the window says
   **Stopped**, and the host model is told that *you* ended the run and that it should not start it

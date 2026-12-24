@@ -6,6 +6,13 @@ Version-by-version compatibility notes: what changed upstream, what the bridge d
 
 ## Status & caveats
 
+- 🗂️ **The hub: one window for every watched run.** Windows, Chrome, 2026-12-24. **Checked live** with
+  `AGENT_INTERN_WATCH_HUB=1` on opencode 2.2.5's free models: an `opencode_ask` and an `agent_swarm` started together
+  opened one window, both were listed with their status, and the swarm's dashboard worked inside it. Checked with
+  made-up runs in headless Chrome: the button from each kind of window, resizing, moving on to a new run,
+  an earlier run after its slot was reused, both themes and a narrow window. **Not checked:** other browsers, macOS and
+  Linux, and a hub left open in the background for minutes (Chrome slows a hidden page down, so a run may then open
+  its own window).
 - 🐛 **agy's sub-agents, and opencode's working directory — four fixes found while re-recording the demos.**
   Windows, 2026-12-24, agy 1.6.4 and opencode 2.2.5.
   - **Wrong answer from a swarm worker.** agy keeps a sub-agent's conversation beside its parent's. A swarm

@@ -145,7 +145,9 @@ def brain_dir(tmp_path, monkeypatch):
 def _clean_watch_runs():
     # The watch state is a persistent id->state map; reset it before each test so a
     # run left "working" by one test can't change which slot the next test's run claims.
+    # A hub polled by one test must not keep the next one's window from opening either.
     server._WATCH_RUNS.clear()
+    watch_server._HUB.update(polled=0.0, opened=0.0)
     yield
     server._WATCH_RUNS.clear()
 
@@ -3028,13 +3030,25 @@ def test_watch_url_carries_id_and_token():
     assert server._watch_authorized("127.0.0.1:4321", path) is True
 
 
-def test_swarm_watch_shares_the_same_guard():
-    """The swarm dashboard exposes every worker's prompt at once, so it must not
-    have its own weaker copy of the check.
-    """
-    import swarm_watch
+@pytest.mark.parametrize("path", ["/swarm/", "/swarm/events?run=main", "/hub", "/hub.json"])
+def test_the_swarm_and_hub_pages_are_behind_the_same_guard(path):
+    """They expose every prompt at once, so neither may have a weaker check of its own."""
+    import http.client
 
-    assert swarm_watch._watch_authorized is server._watch_authorized
+    port = server._ensure_watch_server()
+
+    def status(url, host):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            conn.request("GET", url, headers={"Host": host})
+            return conn.getresponse().status
+        finally:
+            conn.close()
+
+    good = f"{path}{'&' if '?' in path else '?'}k={server._WATCH_TOKEN}"
+    assert status(good, f"127.0.0.1:{port}") == 200
+    assert status(path, f"127.0.0.1:{port}") == 403
+    assert status(good, "evil.example") == 403
 
 
 def test_watch_state_lifecycle():
