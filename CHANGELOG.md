@@ -10,6 +10,8 @@ human-facing summary.
 
 ## [Unreleased]
 
+## [0.41.2] - 2026-12-24
+
 ### Fixed
 
 - **Two watched swarms at once no longer share one dashboard.** With `watch=true`, a second
@@ -2344,7 +2346,8 @@ caller might copy becomes a guaranteed rejected call.
 
 - **BREAKING:** `antigravity_ask_stream` (superseded by watch mode).
 
-[Unreleased]: https://github.com/SinanTufekci/agent-intern/compare/v0.41.1...HEAD
+[Unreleased]: https://github.com/SinanTufekci/agent-intern/compare/v0.41.2...HEAD
+[0.41.2]: https://github.com/SinanTufekci/agent-intern/compare/v0.41.1...v0.41.2
 [0.41.1]: https://github.com/SinanTufekci/agent-intern/compare/v0.41.0...v0.41.1
 [0.41.0]: https://github.com/SinanTufekci/agent-intern/compare/v0.40.1...v0.41.0
 [0.40.1]: https://github.com/SinanTufekci/agent-intern/compare/v0.40.0...v0.40.1
