@@ -53,7 +53,7 @@ def _watch_state(rid, title, start, timeout, backend, prompt, history, last_poll
         "timeout": timeout,  # this run's timeout_s, for the time progress bar
         "answer": "",
         "image": "",  # absolute path to a generated image to show, or ""
-        "events": [],  # list of {kind, text, t}
+        "events": [],  # list of {kind, text, t, id?} (see _watch_events)
         "backend": backend,  # "agy" | "codex" | "copilot" (shown in the header)
         "model": model or "",  # shown next to the backend; "" when not known
         "last_poll": last_poll,  # last /events poll time (0 = never); drives window reuse
@@ -118,6 +118,25 @@ def _watch_set_image(rid: str, path: str) -> None:
         st = _WATCH_RUNS.get(rid)
         if st is not None:
             st["image"] = path
+
+
+def _watch_line(kind: str, text: str, call_id=None) -> tuple:
+    """One watch line: (kind, text), plus the id the backend gives the tool call it is
+    about, when it gives one. Agents run tools in parallel, and a result can only be
+    matched to the right command by that id: the order they finish in says nothing."""
+    return (kind, text) if call_id is None else (kind, text, call_id)
+
+
+def _watch_events(lines: list[tuple], start: float) -> list[dict]:
+    """The event dicts the viewer reads, from the lines a backend's mapper returned."""
+    t = round(time.time() - start, 1)
+    events = []
+    for kind, text, *call_id in lines:
+        event = {"kind": kind, "text": text, "t": t}
+        if call_id and call_id[0] is not None:
+            event["id"] = str(call_id[0])
+        events.append(event)
+    return events
 
 
 def _watch_append(rid: str, events: list[dict]) -> None:
@@ -244,12 +263,10 @@ class _StreamWatch:
         self.result: Optional[dict] = None
         self.saw_event = False  # any well-formed event at all (i.e. agy honoured the flag)
 
-    def _emit(self, kind: str, text: str) -> None:
+    def _emit(self, kind: str, text: str, step: Optional[int] = None) -> None:
         if not text:
             return
-        _watch_append(
-            self._rid, [{"kind": kind, "text": text, "t": round(time.time() - self._start, 1)}]
-        )
+        _watch_append(self._rid, _watch_events([_watch_line(kind, text, step)], self._start))
 
     def feed_line(self, line: str) -> None:
         """Parse one NDJSON line and append any watch events it implies.
@@ -303,9 +320,9 @@ class _StreamWatch:
             params = info.get("parameters") or {}
             if state == "ACTIVE":
                 cmd = params.get("CommandLine") or info.get("name") or step.get("tool_name") or ""
-                self._emit("command", str(cmd)[:200])
+                self._emit("command", str(cmd)[:200], idx)
             elif state == "DONE":
-                self._emit("result", "command finished")
+                self._emit("result", "command finished", idx)
 
 
 class _WatchFeed:
@@ -338,9 +355,7 @@ class _WatchFeed:
         entries = server._transcript_entries(self._conv)
         new_events = []
         for entry in entries[self._cursor :]:
-            for kind, text in server._entry_to_watch_lines(entry):
-                t = round(time.time() - self._start, 1)
-                new_events.append({"kind": kind, "text": text, "t": t})
+            new_events += _watch_events(server._entry_to_watch_lines(entry), self._start)
         self._cursor = max(self._cursor, len(entries))
         if new_events:
             _watch_append(self._rid, new_events)
@@ -355,7 +370,9 @@ _WATCH_HTML = watch_ui.page(
     r"""
 try{window.resizeTo(__WIN_W__,__WIN_H__);}catch(e){}
 document.addEventListener("keydown",e=>{
- if(e.key==="Enter"||e.key==="Escape"){try{window.close();}catch(_){}}
+ // Enter on a focused button is a press of that button, not a wish to close the window.
+ const onControl=e.target.closest&&e.target.closest("button,a,[tabindex]");
+ if(e.key==="Escape"||(e.key==="Enter"&&!onControl)){try{window.close();}catch(_){}}
 });
 const RID=Q.get("id")||"main";
 let started=null,seen=0,fin=false,fails=0;

@@ -9,12 +9,14 @@ AI Pro quota. The live parallel round-trip is in test_smoke.py.
 import asyncio
 import inspect
 import io
+import json
 import os
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
 
 import pytest
 
@@ -346,6 +348,14 @@ def test_broadcast_list_passthrough():
 # --------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _fresh_dashboard_runs():
+    """No swarm left "running" by one test may push the next one out of the main slot."""
+    swarm_watch._RUNS.clear()
+    yield
+    swarm_watch._RUNS.clear()
+
+
 def test_watch_state_lifecycle():
     swarm_watch.init(["promptA", "promptB"], ["repo1", "repo2"], 100.0)
     snap = swarm_watch._snapshot()
@@ -387,13 +397,143 @@ def test_watch_init_stores_timeout():
     assert swarm_watch._snapshot()["timeout"] == 240
 
 
-def test_dashboard_is_live_reflects_recent_poll(monkeypatch):
+def test_dashboard_is_live_reflects_recent_poll():
+    run, _ = swarm_watch.init(["p"], ["repo"], 1.0)
     # No recent /events poll -> not live, so a new swarm run opens a window.
-    monkeypatch.setattr(swarm_watch, "_LAST_POLL", 0.0)
-    assert swarm_watch._dashboard_is_live() is False
+    assert swarm_watch._dashboard_is_live(run) is False
     # A poll within the alive window -> live, so a new run reuses the open dashboard.
-    monkeypatch.setattr(swarm_watch, "_LAST_POLL", swarm_watch.time.time())
-    assert swarm_watch._dashboard_is_live() is True
+    swarm_watch._mark_poll(run)
+    assert swarm_watch._dashboard_is_live(run) is True
+    # The next swarm in the same slot inherits it; one running beside it does not.
+    beside, _ = swarm_watch.init(["q"], ["repo"], 2.0)
+    assert beside != run and swarm_watch._dashboard_is_live(beside) is False
+    swarm_watch.end(run)
+    again, _ = swarm_watch.init(["r"], ["repo"], 3.0)
+    assert again == run and swarm_watch._dashboard_is_live(again) is True
+
+
+def test_two_watched_swarms_at_once_keep_their_own_workers():
+    # Both used to write into one shared state: the second swarm's init() replaced the
+    # first one's workers, whose updates then landed on the wrong cards.
+    a, cards_a = swarm_watch.init(["a0", "a1", "a2"], ["r"] * 3, 1.0)
+    b, cards_b = swarm_watch.init(["b0"], ["r"], 2.0)
+    assert a != b
+    swarm_watch.worker_finish(cards_a[2], "done", "answer a2", 1.0, image="a2.png")
+    swarm_watch.worker_append(cards_a[0], [{"kind": "command", "text": "ls", "t": 0.1}])
+    swarm_watch.worker_update(cards_b[0], status="working")
+
+    snap_a, snap_b = swarm_watch._snapshot(a), swarm_watch._snapshot(b)
+    assert [w["label"] for w in snap_a["workers"]] == ["a0", "a1", "a2"]
+    assert snap_a["workers"][2]["answer"] == "answer a2"
+    assert snap_a["workers"][0]["events"][0]["text"] == "ls"
+    assert [(w["label"], w["status"], w["events"]) for w in snap_b["workers"]] == [
+        ("b0", "working", [])
+    ]
+    assert swarm_watch._allowed_images() == {"a2.png"}
+
+
+def test_a_late_update_from_an_ended_swarm_stays_off_the_next_one():
+    # A reader thread can outlive its swarm; the next one reuses the slot.
+    run, old = swarm_watch.init(["old"], ["r"], 1.0)
+    swarm_watch.end(run)
+    assert swarm_watch.init(["new"], ["r"], 2.0)[0] == run
+    swarm_watch.worker_append(old[0], [{"kind": "narration", "text": "late", "t": 9.0}])
+    assert swarm_watch._snapshot(run)["workers"][0]["events"] == []
+
+
+def test_an_update_for_a_worker_that_does_not_exist_is_dropped():
+    swarm_watch.init(["only"], ["r"], 1.0)
+    swarm_watch.worker_update(7, status="working")
+    swarm_watch.worker_append(7, [{}])
+    swarm_watch.worker_finish(7, "done", "x", 1.0)
+    assert [w["status"] for w in swarm_watch._snapshot()["workers"]] == ["queued"]
+
+
+def test_ended_unwatched_runs_are_dropped_but_main_and_running_ones_stay(monkeypatch):
+    main, _ = swarm_watch.init(["m"], ["r"], 1.0)
+    done, _ = swarm_watch.init(["d"], ["r"], 2.0)
+    running, _ = swarm_watch.init(["w"], ["r"], 3.0)
+    swarm_watch.end(done)
+    now = swarm_watch.time.time()
+    with swarm_watch._LOCK:
+        swarm_watch._evict_locked(now + 30)
+        assert set(swarm_watch._RUNS) == {main, done, running}
+        swarm_watch._evict_locked(now + 90)
+        assert set(swarm_watch._RUNS) == {main, running}
+
+
+def _codex_streaming(prompt, *a, **k):
+    """A codex run that takes as long as its prompt says and answers with its name."""
+    name, seconds = prompt.split("|")
+    time.sleep(float(seconds))
+    return f"answer {name}"
+
+
+def test_a_second_watched_swarm_does_not_cost_the_first_its_answers(monkeypatch):
+    # The real watched worker around a fake CLI. With fewer workers in the second swarm,
+    # the first one used to die on an IndexError and lose every answer.
+    monkeypatch.setattr("codex_bridge.run_codex_streaming", _codex_streaming)
+    opened = []
+    monkeypatch.setattr(swarm_watch, "_port", lambda: 8765)
+    monkeypatch.setattr(swarm_watch, "_launch", lambda url, w, h, x, y: opened.append((url, x, y)))
+    results = {}
+
+    def go(name, prompts):
+        tasks = [{"backend": "codex", "prompt": p} for p in prompts]
+        results[name] = swarm.swarm_agents(tasks, 4, 60, watch=True)
+
+    first = threading.Thread(target=go, args=("first", ["a0|0.6", "a1|0.6", "a2|0.6"]))
+    second = threading.Thread(target=go, args=("second", ["b0|0.6"]))
+    first.start()
+    time.sleep(0.2)
+    second.start()
+    first.join(30)
+    second.join(30)
+
+    assert [r.answer for r in results["first"]] == ["answer a0", "answer a1", "answer a2"]
+    assert [r.answer for r in results["second"]] == ["answer b0"]
+    assert len({url for url, _, _ in opened}) == 2  # a window each ...
+    assert len({(x, y) for _, x, y in opened}) == 2  # ... and not on top of each other
+    shown = [[w["answer"] for w in st["workers"]] for st in swarm_watch._RUNS.values()]
+    assert shown == [["answer a0", "answer a1", "answer a2"], ["answer b0"]]
+    assert all(st["ended"] for st in swarm_watch._RUNS.values())
+
+
+def test_a_dashboard_that_cannot_open_does_not_fail_the_swarm(monkeypatch):
+    monkeypatch.setattr("codex_bridge.run_codex_streaming", _codex_streaming)
+
+    def no_port():
+        raise OSError("no sockets left")
+
+    monkeypatch.setattr(swarm_watch, "_port", no_port)
+    (res,) = swarm.swarm_agents([{"backend": "codex", "prompt": "a|0"}], 1, 60, watch=True)
+    assert res.ok and res.answer == "answer a"
+
+
+def test_the_swarm_server_serves_each_run_its_own_state(monkeypatch):
+    launched = []
+    monkeypatch.setattr(swarm_watch, "_launch", lambda url, *geo: launched.append((url, geo)))
+    a, _ = swarm_watch.init(["a0"], ["r"], 1.0)
+    b, _ = swarm_watch.init(["b0", "b1"], ["r"] * 2, 2.0)
+    base = f"http://127.0.0.1:{swarm_watch.ensure_server()}"
+
+    def get(path):
+        with urllib.request.urlopen(f"{base}{path}&k={server._WATCH_TOKEN}", timeout=10) as r:
+            return json.loads(r.read())
+
+    assert [w["label"] for w in get(f"/events?run={a}")["workers"]] == ["a0"]
+    assert [w["label"] for w in get(f"/events?run={b}&i=1")["workers"]] == ["b0", "b1"]
+    assert get("/events?run=gone")["workers"] == []
+    # Only the dashboard's own poll says the dashboard is open, not a worker window's.
+    assert swarm_watch._dashboard_is_live(a) is True
+    assert swarm_watch._dashboard_is_live(b) is False
+    get(f"/open?run={a}&i=1")  # swarm a has no worker 1
+    get(f"/open?run={b}&i=1")
+    deadline = time.time() + 10
+    while not launched and time.time() < deadline:
+        time.sleep(0.02)
+    ((url, _geo),) = launched
+    assert f"run={b}&i=1" in url
 
 
 @pytest.mark.parametrize("live", [False, True])
@@ -402,9 +542,9 @@ def test_open_window_keeps_stdout_clean(monkeypatch, capsys, live):
     # Both paths (new window, reused dashboard) must stay off it.
     monkeypatch.setattr(swarm_watch, "_port", lambda: 8765)
     monkeypatch.setattr(swarm_watch, "_launch", lambda *a, **k: None)
-    monkeypatch.setattr(swarm_watch, "_dashboard_is_live", lambda: live)
+    monkeypatch.setattr(swarm_watch, "_dashboard_is_live", lambda run: live)
     monkeypatch.delenv("AGY_WATCH_ALWAYS_NEW", raising=False)
-    swarm_watch.open_window(3)
+    swarm_watch.open_window(swarm_watch.init(["p"], ["r"], 1.0)[0])
     assert capsys.readouterr().out == ""
 
 
@@ -689,7 +829,7 @@ def test_swarm_agents_fails_a_turned_off_backend_in_place(monkeypatch):
 def test_swarm_agents_marks_a_turned_off_backend_failed_on_the_dashboard(monkeypatch):
     # Without the worker_finish, its card would sit at "queued" forever.
     monkeypatch.setattr(server, "ENABLED_BACKENDS", ("codex",))
-    monkeypatch.setattr(swarm_watch, "open_window", lambda n: None)
+    monkeypatch.setattr(swarm_watch, "open_window", lambda run: None)
 
     swarm.swarm_agents([{"backend": "copilot", "prompt": "p0"}], timeout_s=5, watch=True)
     (worker,) = swarm_watch._snapshot()["workers"]
@@ -747,7 +887,7 @@ def test_watch_models_use_the_task_model_then_the_agy_default_for_antigravity_on
 
 def test_swarm_agents_puts_each_workers_model_on_the_dashboard(monkeypatch):
     monkeypatch.setattr(server, "ENABLED_BACKENDS", ("codex",))
-    monkeypatch.setattr(swarm_watch, "open_window", lambda n: None)
+    monkeypatch.setattr(swarm_watch, "open_window", lambda run: None)
     monkeypatch.setattr(
         swarm, "_run_codex_worker_watched", lambda *a, **k: swarm.WorkerResult(0, True)
     )
@@ -813,8 +953,8 @@ def test_normalize_tasks_refuses_effort_on_other_backends(backend):
 def test_normalize_tasks_points_agy_at_the_model_name(monkeypatch):
     import server
 
-    monkeypatch.setattr(server, "list_agy_models", lambda: ["gemini-4-argon-low"])
-    with pytest.raises(ValueError, match="gemini-4-argon-low"):
+    monkeypatch.setattr(server, "list_agy_models", lambda: ["gemini-4-neon-low"])
+    with pytest.raises(ValueError, match="gemini-4-neon-low"):
         swarm._normalize_tasks([{"backend": "agy", "prompt": "p", "effort": "low"}])
     # An empty effort is no effort, on any backend.
     swarm._normalize_tasks([{"backend": "copilot", "prompt": "p", "effort": ""}])

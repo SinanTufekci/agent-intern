@@ -194,8 +194,7 @@ def _run_muse_watched(
     def on_event(ev: dict) -> None:
         watch_lines = to_lines(ev)
         if watch_lines:
-            t = round(time.time() - start, 1)
-            server._watch_append(rid, [{"kind": k, "text": x, "t": t} for k, x in watch_lines])
+            server._watch_append(rid, server._watch_events(watch_lines, start))
 
     try:
         answer = muse_bridge.run_muse_streaming(

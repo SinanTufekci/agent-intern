@@ -105,9 +105,9 @@ known-good `agy` version.
 
 Yes. Pass `model` to `antigravity_ask`/`antigravity_continue` (or per task in `agent_swarm`) — it maps
 to agy's `--model`, taking any slug from `agy models` (e.g. `"gemini-4-neon-high"`,
-`"gemini-3.8-flash-low"`). Omit it to use the `"model"` field in agy's `settings.json`; with none
-set, agy 1.5.20 picks **Gemini 4 Neon (High)** (checked live in a clean home directory; 1.4.12 to
-1.5.1 picked Gemini 4 Argon (Medium)).
+`"gemini-4-hydrogen-low"`). Omit it to use the `"model"` field in agy's `settings.json`; with none
+set, agy 1.6.4 picks **`gemini-4-neon-high`** (checked live in a clean home directory; 1.5.20 did
+too, and 1.4.12 to 1.5.1 picked Gemini 4 Argon (Medium)).
 
 **agy 1.1.5 renamed every model**, replacing the old human labels (`"Gemini 3.1 Pro (High)"`) with
 stable slugs (`gemini-3.1-pro-high`) — the old form is no longer accepted, so pass slugs. **The
@@ -127,16 +127,18 @@ swarm); the orchestrator slug is listed but was not called. **By 1.5.20 the `gem
 default moved onto Gemini 4 Neon (High), and `gemini-pro-orchestrator-g1-pro` was renamed
 `gemini-pro-orchestrator-argon`**, beside a new `gemini-pro-orchestrator-neon` and a bare
 `gemini-pro-orchestrator` ("Orchestrator (Carbon)"). A name copied from older docs, such as the
-`-g1-pro` slug, is now rejected up front. The orchestrator slugs were not called. The full list, read
-from `agy models` on 1.5.20: `gemini-4-neon-low|medium|high|xhigh`, `gemini-4-carbon-low|medium|high`,
-`gemini-4-argon-low|medium|high`, `gemini-4-hydrogen-low|medium|high|xhigh`,
-`gemini-pro-orchestrator`, `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator-argon`,
-`gemini-3.8-flash-low|medium|high`, `claude-opus-5-5-low|medium|high`,
-`claude-sonnet-5-5-low|medium|high`, `gpt-oss-120b-medium`.
+`-g1-pro` slug, is now rejected up front. **By 1.6.4 a `gemini-helium` family
+(`low|medium|high|xhigh`, no `4` in the slug) had arrived, and `gemini-4-argon`, `gemini-3.8-flash`,
+`gemini-pro-orchestrator-argon` and `gpt-oss-120b` were gone**, none of it in the changelog. Helium
+and the orchestrator slugs were not called. The full list, read from `agy models` on 1.6.4 with an
+AI Pro login: `gemini-4-neon-low|medium|high|xhigh`, `gemini-4-carbon-low|medium|high`,
+`gemini-helium-low|medium|high|xhigh`, `gemini-4-hydrogen-low|medium|high|xhigh`,
+`gemini-pro-orchestrator`, `gemini-pro-orchestrator-neon`, `claude-opus-5-5-low|medium|high`,
+`claude-sonnet-5-5-low|medium|high`.
 Note the slug bakes in the reasoning effort, which is why each family appears once per level.
 
 Quota is counted per family, and `antigravity_status` shows each one agy's `/usage` lists. On agy
-1.5.20 with an AI Pro login that is two, Gemini Models and Claude and GPT models; 1.4.12 also listed
+1.6.4 with an AI Pro login that is two, Gemini Models and Claude and GPT models; 1.4.12 also listed
 Gemini 4 Argon on its own. When a call fails on quota, the error
 lists every family's quota and names a model from one that still has some, so retrying with that
 `model` usually works. agy self-updates in

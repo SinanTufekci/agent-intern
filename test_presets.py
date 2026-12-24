@@ -432,11 +432,7 @@ def test_run_needs_material():
 def test_swarm_agents_uses_given_labels_for_the_dashboard(monkeypatch):
     import swarm_watch
 
-    got = {}
-    monkeypatch.setattr(
-        swarm_watch, "init", lambda labels, *a, **k: got.setdefault("labels", labels)
-    )
-    monkeypatch.setattr(swarm_watch, "open_window", lambda n: None)
+    monkeypatch.setattr(swarm_watch, "open_window", lambda run: None)
     monkeypatch.setattr(
         swarm, "_run_codex_worker_watched", lambda i, *a: WorkerResult(i, True, answer="x")
     )
@@ -445,7 +441,7 @@ def test_swarm_agents_uses_given_labels_for_the_dashboard(monkeypatch):
         watch=True,
         labels=["Technical juror — my app"],
     )
-    assert got["labels"] == ["Technical juror — my app"]
+    assert [w["label"] for w in swarm_watch._snapshot()["workers"]] == ["Technical juror — my app"]
 
 
 def test_the_example_preset_in_the_docs_is_valid():

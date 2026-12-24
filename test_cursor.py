@@ -522,6 +522,14 @@ def test_cursor_watch_lines_tool_completed():
     assert server._cursor_event_to_watch_lines(ev) == [("result", "done")]
 
 
+def test_cursor_watch_lines_carry_the_call_id():
+    call = {"shellToolCall": {"args": {"command": "ls"}}}
+    ev = {"type": "tool_call", "subtype": "started", "call_id": "c1", "tool_call": call}
+    assert server._cursor_event_to_watch_lines(ev) == [("command", "ls", "c1")]
+    ev["subtype"] = "completed"
+    assert server._cursor_event_to_watch_lines(ev) == [("result", "done", "c1")]
+
+
 def test_cursor_watch_lines_ignores_noise():
     assert server._cursor_event_to_watch_lines({"type": "thinking", "subtype": "delta"}) == []
     assert server._cursor_event_to_watch_lines({"type": "system", "subtype": "init"}) == []

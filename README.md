@@ -75,7 +75,7 @@ npm, so it needs Node.js with npm.
 **1. Install it.** In Claude Code there are two ways; pick
 one, since doing both gives Claude every tool twice. (Using another host? See [Works in](#works-in).)
 
-- **The plugin — recommended.** It registers the server and adds three slash commands:
+- **The plugin — recommended.** It registers the server and adds four slash commands:
 
   ```bash
   claude plugin marketplace add SinanTufekci/agent-intern
@@ -109,7 +109,7 @@ so Claude knows which tool fits — you don't have to name them:
 - *"Summarise each of the six files in src/handlers in parallel with a swarm."* → one `agent_swarm`
   call, six workers at once, one answer block back.
 
-With the plugin you also get four slash commands:
+The plugin's four slash commands:
 
 | Command | What it does |
 |---|---|
@@ -187,8 +187,8 @@ nothing to hand-edit:
 agy mcp add agent-intern uvx agent-intern
 ```
 
-All 32 tools load under their bare names (`antigravity_ask`, `claude_ask`, …), three more than in
-Claude Code, which hides the Claude Code tools. Every `agy` run
+All 33 tools load under their bare names (`antigravity_ask`, `claude_ask`, …), three more than in
+Claude Code, which hides the Claude Code tools (verified on agy 1.5.20). Every `agy` run
 picks the registration up with no restart (verified on agy 1.5.1). To load only some backends, pass
 the variable along: `agy mcp add --env AGENT_INTERN_BACKENDS=opencode,antigravity agent-intern uvx agent-intern`.
 Remove it with `agy mcp remove agent-intern`. Three things differ from Claude Code:
@@ -224,8 +224,8 @@ The same command shape registers it; `copilot mcp add` writes `~/.copilot/mcp-co
 copilot mcp add agent-intern -- uvx agent-intern
 ```
 
-All 32 tools load, and `opencode_status` and `claude_status` were called (verified on copilot
-1.0.105 / Windows against the 0.36 server, with the same command shape; the test launched the server
+Every tool loads, and `opencode_status` and `claude_status` were called (verified on copilot
+1.0.105 / Windows against the 0.36 server, which had 32 tools, with the same command shape; the test launched the server
 through Python rather than `uvx`). To try it without writing a file, pass the
 server definition as JSON with `--additional-mcp-config`. Differences from Claude Code:
 
@@ -254,8 +254,8 @@ Add the server to `.cursor/mcp.json` in your project (or `~/.cursor/mcp.json` fo
 }
 ```
 
-All 32 tools load, the routing guide reaches the model, and `opencode_status` and `claude_status`
-both passed (verified on cursor-agent 2026.11.05 / Windows against the 0.36 server). Only the project file was tested; `~/.cursor/mcp.json` follows Cursor's documented format
+Every tool loads, the routing guide reaches the model, and `opencode_status` and `claude_status`
+both passed (verified on cursor-agent 2026.11.05 / Windows against the 0.36 server, which had 32 tools). Only the project file was tested; `~/.cursor/mcp.json` follows Cursor's documented format
 but wasn't run. Differences from Claude Code:
 
 - **Headless runs reject MCP calls unless you pass both `--approve-mcps` and `--force`.** After
@@ -290,8 +290,8 @@ Or write the entry by hand:
 }
 ```
 
-All 32 tools load, and `opencode_status` and `claude_status` were called through Code Mode (verified
-on opencode 2.2.5 / Windows against the 0.36 server, with a free model and the same command shape;
+Every tool loads, and `opencode_status` and `claude_status` were called through Code Mode (verified
+on opencode 2.2.5 / Windows against the 0.36 server, which had 32 tools, with a free model and the same command shape;
 the test launched the server through Python rather than `uvx`). `--global` writes
 `~/.config/opencode/opencode.jsonc` instead; that wasn't run. Differences from Claude Code:
 
@@ -411,7 +411,7 @@ rest stay out of Claude's context. [How →](https://github.com/SinanTufekci/age
 [Tool reference →](https://github.com/SinanTufekci/agent-intern/blob/main/docs/tools.md) ·
 [How each backend is driven →](https://github.com/SinanTufekci/agent-intern/blob/main/docs/backends.md)
 
-Verified live against **agy 1.5.20 · codex-cli 0.162.1 · copilot 1.0.105 · cursor-agent 2026.11.05 ·
+Verified live against **agy 1.6.4 · codex-cli 0.162.1 · copilot 1.0.105 · cursor-agent 2026.11.05 ·
 opencode 2.2.5** (1.x also supported) **· claude 2.1.319**. These CLIs update themselves, so
 [status & caveats](https://github.com/SinanTufekci/agent-intern/blob/main/docs/status.md) tracks what
 changed upstream and what the bridge does about it.

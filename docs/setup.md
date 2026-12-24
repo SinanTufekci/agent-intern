@@ -190,8 +190,8 @@ The same server runs in Antigravity. Register it with one command; `agy` writes
 agy mcp add agent-intern uvx agent-intern
 ```
 
-All 32 tools load under their bare names (`antigravity_ask`, `claude_ask`, …) with no prefix, and every
-`agy` run picks the registration up with no restart (verified on agy 1.5.1).
+All 33 tools load under their bare names (`antigravity_ask`, `claude_ask`, …) with no prefix (verified on
+agy 1.5.20), and every `agy` run picks the registration up with no restart (verified on agy 1.5.1).
 
 ```bash
 # load only some backends (see "Load only the backends you use" below)
@@ -248,8 +248,8 @@ The same command shape registers it; `copilot mcp add` writes `~/.copilot/mcp-co
 copilot mcp add agent-intern -- uvx agent-intern
 ```
 
-All 32 tools load, and `opencode_status` and `claude_status` were called (verified on copilot
-1.0.105 / Windows against the 0.36 server, with the same command shape; the test launched the server
+Every tool loads, and `opencode_status` and `claude_status` were called (verified on copilot
+1.0.105 / Windows against the 0.36 server, which had 32 tools, with the same command shape; the test launched the server
 through Python rather than `uvx`). To try it without writing a file, pass the
 server definition as JSON with `--additional-mcp-config '<json>'`.
 
@@ -278,8 +278,8 @@ Add the server to `.cursor/mcp.json` in your project, or to `~/.cursor/mcp.json`
 }
 ```
 
-All 32 tools load, the server's routing guide reaches the model, and `opencode_status` and
-`claude_status` both passed (verified on cursor-agent 2026.11.05 / Windows against the 0.36 server). **Only the project file was tested**; `~/.cursor/mcp.json` follows Cursor's
+Every tool loads, the server's routing guide reaches the model, and `opencode_status` and
+`claude_status` both passed (verified on cursor-agent 2026.11.05 / Windows against the 0.36 server, which had 32 tools). **Only the project file was tested**; `~/.cursor/mcp.json` follows Cursor's
 documented format and wasn't run.
 
 Differences from Claude Code:
@@ -316,8 +316,8 @@ by hand:
 }
 ```
 
-All 32 tools load, and `opencode_status` and `claude_status` were called through Code Mode (verified
-on opencode 2.2.5 / Windows against the 0.36 server, with a free model and the same command shape;
+Every tool loads, and `opencode_status` and `claude_status` were called through Code Mode (verified
+on opencode 2.2.5 / Windows against the 0.36 server, which had 32 tools, with a free model and the same command shape;
 the test launched the server through Python rather than `uvx`).
 
 Differences from Claude Code:
@@ -419,11 +419,11 @@ do the same.
 ### Load only the backends you use
 
 Every tool's description, and the routing guide, sit in the model's context in every session: about
-13,500 tokens for all 32 tools (about 12,500 for the 29 inside Claude Code, which hides the three
+14,200 tokens for all 33 tools (about 13,000 for the 30 inside Claude Code, which hides the three
 Claude Code tools). List the backends you use in **`AGENT_INTERN_BACKENDS`** and the
 server leaves the rest out, both their tools and their part of the routing guide. With
-`antigravity,codex` that is 11 tools and about 5,800 tokens; with `codex` alone, 6 tools and about
-3,000. These are estimates (characters of the instructions plus each tool's name, description and
+`antigravity,codex` that is 12 tools and about 6,400 tokens; with `codex` alone, 7 tools and about
+3,400. These are estimates (characters of the instructions plus each tool's name, description and
 schema, scaled to tokens), not exact tokenizer counts.
 
 ```bash
@@ -504,7 +504,7 @@ Still stuck? [Open an issue](https://github.com/SinanTufekci/agent-intern/issues
 ## Requirements
 
 - Python 3.10+
-- **For the Antigravity tools:** [`agy`](https://antigravity.google/) 1.0.0+ on `PATH` (state-file layout re-verified on **1.0.15**; behaviour re-verified on **1.5.20**) and an active Antigravity / AI Pro session
+- **For the Antigravity tools:** [`agy`](https://antigravity.google/) 1.0.0+ on `PATH` (state-file layout re-verified on **1.0.15**; behaviour re-verified on **1.6.4**) and an active Antigravity / AI Pro session
 - **For the Codex tools:** [`codex`](https://developers.openai.com/codex/) on `PATH` and logged in (`codex login`) — verified on **codex-cli 0.162.1** (note its [Windows sandbox caveat](security.md#security))
 - **For the Copilot tools:** [`copilot`](https://docs.github.com/en/copilot/how-tos/copilot-cli) on `PATH` and logged in (`copilot` → `/login`, or a `COPILOT_GITHUB_TOKEN`/`GH_TOKEN` env) — verified on **copilot 1.0.105**
 - **For the Cursor tools:** [`cursor-agent`](https://cursor.com/cli) on `PATH` and logged in (`cursor-agent login`, or a `CURSOR_API_KEY` env) — verified on **cursor-agent 2026.11.05**

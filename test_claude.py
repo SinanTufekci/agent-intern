@@ -1125,9 +1125,37 @@ def test_claude_event_to_watch_lines_text_is_cut_at_200_characters():
 
 def test_claude_event_to_watch_lines_tool_use_shows_the_command_or_path():
     ev = assistant_event(tool=("Bash", {"command": "git status\nsecond line"}))
-    assert claude_tools._claude_event_to_watch_lines(ev) == [("command", "Bash: git status")]
+    assert claude_tools._claude_event_to_watch_lines(ev) == [
+        ("command", "Bash: git status", "toolu_1")
+    ]
     ev = assistant_event(tool=("Read", {"file_path": "src/app.py"}))
-    assert claude_tools._claude_event_to_watch_lines(ev) == [("command", "Read: src/app.py")]
+    assert claude_tools._claude_event_to_watch_lines(ev) == [
+        ("command", "Read: src/app.py", "toolu_1")
+    ]
+
+
+def test_claude_event_to_watch_lines_tool_results_carry_the_call_they_answer():
+    ev = {
+        "type": "user",
+        "message": {
+            "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_2", "content": "ok"},
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_1",
+                    "is_error": True,
+                    "content": [{"type": "text", "text": "Exit code 1"}],
+                },
+                {"type": "tool_result", "tool_use_id": "toolu_3", "is_error": True},
+                {"type": "text", "text": "not a tool's answer"},
+            ]
+        },
+    }
+    assert claude_tools._claude_event_to_watch_lines(ev) == [
+        ("result", "done", "toolu_2"),
+        ("result", "Exit code 1", "toolu_1"),
+        ("result", "tool failed", "toolu_3"),
+    ]
 
 
 @pytest.mark.parametrize("field", ["command", "file_path", "path", "pattern", "query", "url"])
@@ -1149,7 +1177,7 @@ def test_claude_event_to_watch_lines_mixed_content_keeps_order():
     ev = assistant_event("Looking.", tool=("Grep", {"pattern": "TODO"}))
     assert claude_tools._claude_event_to_watch_lines(ev) == [
         ("narration", "Looking."),
-        ("command", "Grep: TODO"),
+        ("command", "Grep: TODO", "toolu_1"),
     ]
 
 
@@ -1165,6 +1193,7 @@ def test_claude_event_to_watch_lines_result():
     [
         INIT_EVENT,
         {"type": "user", "message": {}},
+        {"type": "user", "message": {"content": "a plain prompt"}},
         {"type": "assistant"},
         {"type": "assistant", "message": {"content": ["junk", 3, {"type": "thinking"}]}},
         {"type": "assistant", "message": {"content": [{"type": "text", "text": "  "}]}},

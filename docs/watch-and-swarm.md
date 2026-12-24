@@ -46,14 +46,15 @@ watched `grok_continue` or `opencode_continue` opens without history for the sam
   windowed look; falls back to a normal browser window. If nothing can open, the run
   still completes and returns normally.
 - **Window size.** Set **`AGY_WATCH_WINDOW_SIZE`** (e.g. `AGY_WATCH_WINDOW_SIZE=480,700`)
-  to resize the window; default is `560,760`. Press **Esc** (or Enter) in the window to
-  close it.
+  to resize the window; default is `560,760`. Press **Esc** (or Enter, unless
+  a button has the focus) in the window to close it.
 - **One window, reused — but concurrent runs stay separate.** Repeated *sequential*
   watch calls **reuse the already-open window** instead of stacking a new one (the open
   page resets itself for the new run; the swarm dashboard rebuilds for the new fan-out).
   A run that starts while another watched run is **still working** gets its **own
   window** instead — so two concurrent single-worker runs (e.g. a `codex_ask` and a
-  `copilot_ask` at once) each stream into their own view and never clobber each other.
+  `copilot_ask` at once) each stream into their own view and never clobber each other. Two
+  swarms at once work the same way: a dashboard each.
   If you closed the window, the next run opens a fresh one. Set **`AGY_WATCH_ALWAYS_NEW=1`**
   to force a new window every time.
 - **Access control.** The viewer is an HTTP server, and it serves your prompts, the answers, and
@@ -76,7 +77,9 @@ watched `grok_continue` or `opencode_continue` opens without history for the sam
 - **Steps you can read at a glance.** The steps form a timeline, each with its time since the
   start. A command shows a pulsing node and a spinner while it runs, then a **✓ with how long it
   took**, or a red **✗ with the error underneath**. That replaces the separate "command finished"
-  line each command used to add. (Codex reports a command only once it has finished, so its
+  line each command used to add. Commands an agent runs in parallel are each settled by their
+  own result, whichever finishes first, wherever the backend's events carry a call id (agy,
+  Copilot, Cursor, Grok, Claude and Muse). (Codex reports a command only once it has finished, so its
   commands never show as running.) A failed run leaves its timeline open and marks its answer card red.
 - **Progress, keyboard & copy.** The status chip in the header ticks live, next to the time budget
   (`Working · 14.1s / 3m00s`). The progress bar under it turns **amber past 75%** of the budget.

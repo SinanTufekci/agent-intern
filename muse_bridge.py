@@ -546,7 +546,7 @@ def read_history(workspace: str, continue_conv: bool) -> list[dict]:
 
 # ----------------------------------------------------------------- watch rendering
 def watch_mapper():
-    """A stateful event -> [(kind, text)] mapper for one watched run.
+    """A stateful event -> [(kind, text[, task id])] mapper for one watched run.
 
     Muse reports work as tasks: `task_lifecycle` events with an inner `event.kind`
     of proposed/started/completed/failed, where only `proposed` names the task
@@ -557,7 +557,7 @@ def watch_mapper():
     """
     shown: set[str] = set()
 
-    def lines(ev: dict) -> list[tuple[str, str]]:
+    def lines(ev: dict) -> list[tuple]:
         payload = ev.get("payload")
         if not isinstance(payload, dict):
             return []
@@ -576,11 +576,11 @@ def watch_mapper():
                 if not isinstance(task_kind, str) or task_kind.startswith(("reminder.", "model.")):
                     return []
                 shown.add(tid)
-                return [("command", task_kind[:200])]
+                return [("command", task_kind[:200], tid)]
             if tid in shown and phase in ("completed", "failed"):
                 if phase == "completed":
-                    return [("result", "done")]
-                return [("result", f"failed: {inner.get('reason') or ''}"[:200])]
+                    return [("result", "done", tid)]
+                return [("result", f"failed: {inner.get('reason') or ''}"[:200], tid)]
             return []
         if kind == "run_terminal" and payload.get("terminal") != "completed":
             reason = payload.get("reason") or ""

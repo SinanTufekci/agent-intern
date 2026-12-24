@@ -681,6 +681,13 @@ def test_event_to_watch_lines_tool_update_completed():
     assert server._grok_event_to_watch_lines(ev) == [("result", "done")]
 
 
+def test_event_to_watch_lines_carry_the_tool_call_id():
+    ev = {"type": "tool_call", "toolCallId": "t1", "toolName": "bash", "title": "Run"}
+    assert server._grok_event_to_watch_lines(ev) == [("command", "Run", "t1")]
+    ev = {"type": "tool_call_update", "toolCallId": "t1", "status": "failed"}
+    assert server._grok_event_to_watch_lines(ev) == [("result", "failed", "t1")]
+
+
 def test_event_to_watch_lines_error():
     lines = server._grok_event_to_watch_lines({"type": "error", "message": "boom"})
     assert lines[0][0] == "result" and "boom" in lines[0][1]

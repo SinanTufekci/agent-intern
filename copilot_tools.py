@@ -174,8 +174,8 @@ def _copilot_tool_arg(arguments) -> str:
     return ""
 
 
-def _copilot_event_to_watch_lines(ev: dict) -> list[tuple[str, str]]:
-    """Map one copilot --output-format json event to (kind, text) watch lines
+def _copilot_event_to_watch_lines(ev: dict) -> list[tuple]:
+    """Map one copilot --output-format json event to (kind, text[, call id]) watch lines
     (kind is 'narration' | 'command' | 'result'), mirroring
     _codex_event_to_watch_lines. Returns [] for events not worth showing.
     """
@@ -189,9 +189,11 @@ def _copilot_event_to_watch_lines(ev: dict) -> list[tuple[str, str]]:
     if etype == "tool.execution_start":
         name = data.get("toolName") or data.get("name") or "tool"
         arg = _copilot_tool_arg(data.get("arguments"))
-        return [("command", f"{name} {arg}".strip()[:200])]
+        line = f"{name} {arg}".strip()[:200]
+        return [server._watch_line("command", line, data.get("toolCallId"))]
     if etype == "tool.execution_complete":
-        return [("result", "done" if data.get("success") else "tool failed")]
+        how = "done" if data.get("success") else "tool failed"
+        return [server._watch_line("result", how, data.get("toolCallId"))]
     if etype == "error":
         msg = data.get("message") or ev.get("message") or ""
         return [("result", f"error: {msg}"[:200])]
@@ -233,8 +235,7 @@ def _run_copilot_watched(
     def on_event(ev: dict) -> None:
         watch_lines = _copilot_event_to_watch_lines(ev)
         if watch_lines:
-            t = round(time.time() - start, 1)
-            server._watch_append(rid, [{"kind": k, "text": x, "t": t} for k, x in watch_lines])
+            server._watch_append(rid, server._watch_events(watch_lines, start))
 
     try:
         answer = copilot_bridge.run_copilot_streaming(

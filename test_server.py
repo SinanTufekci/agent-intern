@@ -1419,18 +1419,18 @@ def test_validate_model_skips_when_list_unavailable(monkeypatch):
 # became gemini-pro-orchestrator-argon, beside -neon and a bare one ("Orchestrator
 # (Carbon)"). The changelog names Neon and Carbon only for API-key, ADC and gateway
 # sign-ins; an AI Pro login lists them all.
+#
+# A sixth, by 1.6.4: gemini-helium in; gemini-4-argon, gemini-3.8-flash,
+# gemini-pro-orchestrator-argon and gpt-oss-120b out. No changelog entry names any of it.
 DOCUMENTED_AGY_MODELS = [
-    "gemini-4-neon-high",  # agy's own default as of 1.5.20, in a clean HOME
+    "gemini-4-neon-high",  # agy's own default as of 1.5.20 and 1.6.4, in a clean HOME
     "gemini-4-carbon-high",  # listed by 1.5.20 (low|medium|high)
-    "gemini-4-argon-high",  # agy's own default family from 1.4.12 to 1.5.8
+    "gemini-helium-high",  # listed by 1.6.4 (low|medium|high|xhigh); not called
     "gemini-4-hydrogen-high",  # added by 1.5.8 (low|medium|high|xhigh); answers on an AI Pro login
     "gemini-pro-orchestrator",  # "Orchestrator (Carbon)" by 1.5.20; not called
     "gemini-pro-orchestrator-neon",  # "Orchestrator (Neon)" by 1.5.20; not called
-    "gemini-pro-orchestrator-argon",  # "Orchestrator (Argon)", 1.5.8's ...-g1-pro; not called
-    "gemini-3.8-flash-high",  # the default from 1.1.25 to 1.3.5 (added the 3.8 family)
     "claude-sonnet-5-5-high",
     "claude-opus-5-5-high",
-    "gpt-oss-120b-medium",
 ]
 
 
@@ -2444,6 +2444,31 @@ def test_stream_watch_reports_the_real_command(watch_slot):
     assert _kinds() == [("command", "git status"), ("result", "command finished")]
 
 
+def test_stream_watch_ties_a_result_to_the_step_it_finishes(watch_slot):
+    """Two tools running at once finish in any order; the step index says which is which."""
+    _feed(
+        _ev(step_index=3, state="ACTIVE", step_type="tool", tool_name="slow"),
+        _ev(step_index=4, state="ACTIVE", step_type="tool", tool_name="fast"),
+        _ev(step_index=4, state="DONE", step_type="tool", tool_name="fast"),
+        _ev(step_index=3, state="DONE", step_type="tool", tool_name="slow"),
+    )
+    events = server._watch_snapshot("r1")["events"]
+    assert [(e["kind"], e["id"]) for e in events] == [
+        ("command", "3"),
+        ("command", "4"),
+        ("result", "4"),
+        ("result", "3"),
+    ]
+
+
+def test_watch_events_carry_an_id_only_where_the_backend_gave_one():
+    lines = [("command", "ls", "c1"), ("result", "done", None), ("narration", "hi")]
+    events = server._watch_events(lines, time.time())
+    assert [e.get("id", "-") for e in events] == ["c1", "-", "-"]
+    assert server._watch_line("command", "ls", None) == ("command", "ls")
+    assert server._watch_line("command", "ls", 0) == ("command", "ls", 0)  # step 0 is an id
+
+
 def test_stream_watch_falls_back_to_tool_name_without_a_command(watch_slot):
     _feed(_ev(step_index=4, state="ACTIVE", step_type="tool", tool_name="view_file"))
     assert _kinds() == [("command", "view_file")]
@@ -3238,6 +3263,21 @@ def test_watch_html_bad_size_falls_back_to_default(monkeypatch):
     monkeypatch.setattr(watch_server, "_WATCH_WINDOW_SIZE", "garbage")
     html = server._watch_html()
     assert "window.resizeTo(600,820)" in html
+
+
+def test_enter_on_a_focused_button_does_not_close_the_watch_window():
+    # Enter used to close the window whatever had the focus, so pressing the Copy button
+    # from the keyboard closed it too. No browser runs here; this pins the guard's shape.
+    html = server._watch_html()
+    assert 'e.key==="Enter"&&!onControl' in html
+    assert 'e.key==="Enter"||' not in html
+
+
+def test_the_step_timeline_matches_a_result_by_its_call_id():
+    import watch_ui
+
+    assert "pending.findIndex(r=>r._id===e.id)" in watch_ui.JS
+    assert "pending.shift()" not in watch_ui.JS
 
 
 def test_both_chat_windows_render_through_the_shared_core():

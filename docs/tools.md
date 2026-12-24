@@ -187,7 +187,7 @@ Each task is `{backend, prompt, workspace?, model?, sandbox?, effort?}`. The `ba
 `effort` (`low`, `medium`, `high`, `xhigh`; claude also `max`) sets the reasoning level of one worker
 and works for `codex` and `claude` tasks only. Any other backend refuses it by name instead of running
 at a level nobody asked for. Antigravity's `--effort` conflicts with a model that already names a level
-(`gemini-4-argon-high`), so there the level lives in the model name: `gemini-4-argon-low`.
+(`gemini-4-neon-high`), so there the level lives in the model name: `gemini-4-neon-low`.
 
 What `sandbox` means depends on the backend, and it defaults to `read-only` everywhere except
 Antigravity:

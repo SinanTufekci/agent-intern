@@ -10,6 +10,33 @@ human-facing summary.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Two watched swarms at once no longer share one dashboard.** With `watch=true`, a second
+  `agent_swarm`, `preset_swarm` or `antigravity_image_swarm` started while the first was still
+  working replaced its workers: if it had fewer, the first call failed with an `IndexError` and
+  lost every answer; if not, answers showed up under the wrong prompts. Each swarm now has its own
+  state and its own window, and a dashboard that cannot open or update no longer fails the swarm.
+- **Watch window: a command's ✓ or ✗ is its own.** Results were matched to commands in the order
+  they arrived, so two commands run in parallel could swap theirs. They are now matched by the
+  backend's call id (agy, Copilot, Cursor, Grok, Claude, Muse). Claude's tool results, which were
+  not read at all, now settle their commands too.
+- **Watch window: Enter on a focused button presses it** instead of closing the window. Esc still
+  closes it from anywhere.
+- **A swarm dashboard you closed opens again for the next swarm** even if one of its worker windows
+  is still open.
+
+### Changed
+
+- **Verified on agy 1.6.4.** No behaviour change for the bridge. The model catalog moved again:
+  `gemini-helium` is new, and `gemini-4-argon`, `gemini-3.8-flash`, `gemini-pro-orchestrator-argon`
+  and `gpt-oss-120b` are gone, so the docs and tool descriptions no longer suggest them.
+
+### Docs
+
+- The README and setup guide agree on the number of slash commands (four) and tools (33, or 30 in
+  Claude Code), and the token estimates for the tool descriptions are up to date.
+
 ## [0.41.1] - 2026-12-24
 
 ### Fixed

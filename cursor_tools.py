@@ -186,8 +186,8 @@ def _cursor_tool_line(tc: dict) -> str:
     return ""
 
 
-def _cursor_event_to_watch_lines(ev: dict) -> list[tuple[str, str]]:
-    """Map one cursor stream-json event to (kind, text) watch lines
+def _cursor_event_to_watch_lines(ev: dict) -> list[tuple]:
+    """Map one cursor stream-json event to (kind, text[, call id]) watch lines
     (kind is 'narration' | 'command' | 'result'), mirroring
     _copilot_event_to_watch_lines. Returns [] for events not worth showing.
     """
@@ -202,9 +202,9 @@ def _cursor_event_to_watch_lines(ev: dict) -> list[tuple[str, str]]:
         sub = ev.get("subtype")
         if sub == "started":
             line = _cursor_tool_line(ev.get("tool_call") or {})
-            return [("command", line[:200])] if line else []
+            return [server._watch_line("command", line[:200], ev.get("call_id"))] if line else []
         if sub == "completed":
-            return [("result", "done")]
+            return [server._watch_line("result", "done", ev.get("call_id"))]
         return []
     if etype == "error":
         msg = ev.get("message") or (ev.get("error") or {}).get("message") or ""
@@ -249,8 +249,7 @@ def _run_cursor_watched(
     def on_event(ev: dict) -> None:
         watch_lines = _cursor_event_to_watch_lines(ev)
         if watch_lines:
-            t = round(time.time() - start, 1)
-            server._watch_append(rid, [{"kind": k, "text": x, "t": t} for k, x in watch_lines])
+            server._watch_append(rid, server._watch_events(watch_lines, start))
 
     try:
         answer = cursor_bridge.run_cursor_streaming(

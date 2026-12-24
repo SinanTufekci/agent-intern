@@ -1,9 +1,12 @@
-"""Multi-channel live "watch" dashboard for antigravity_swarm.
+"""Multi-channel live "watch" dashboard for the swarms.
 
-The single-worker watch mode in server.py keys its state by run id (_WATCH_RUNS),
-one shared server, per-run windows. A swarm runs N workers at once, so this serves
-ONE thin dashboard window listing the workers vertically — each row shows the repo,
-the prompt, a short snippet of the *latest* operation, and a per-worker time bar.
+The single-worker watch mode keys its state by run id (watch_server._WATCH_RUNS), one
+shared server, per-run windows. This does the same one level up: each swarm run has
+its own state in _RUNS and its own dashboard window, which lists that run's N workers
+vertically — each row shows the repo, the prompt, a short snippet of the *latest*
+operation, and a per-worker time bar. As there, swarms that run one after another
+reuse the "main" slot and its open window, and one that starts while "main" is still
+working gets an id and a window of its own.
 Clicking a row (or selecting with the keyboard and pressing Enter) opens a
 dedicated detail window for that agent — a chat conversation (prompt bubble → live
 step trace → Markdown answer), matching the single-worker viewer.
@@ -22,6 +25,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
@@ -36,21 +40,53 @@ from server import (
     _watch_authorized,
 )
 
-_STATE: dict = {"title": "Agent Swarm", "started": 0.0, "timeout": 0.0, "workers": []}
+_MAIN = "main"
+_RUNS: dict[str, dict] = {}  # run id -> that swarm's state, oldest first
+_IDLE: dict = {"id": "", "started": 0.0, "timeout": 0.0, "ended": True, "workers": []}
 _LOCK = threading.Lock()
 _SERVER: Optional[tuple] = None  # (httpd, port)
 _CF = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
-# An open dashboard polls /events a few times a second; track the last poll so
+# An open dashboard polls /events a few times a second; each run keeps its last poll so
 # repeated swarm runs reuse the open window instead of stacking a new one each time.
-_LAST_POLL = 0.0
 _VIEWER_ALIVE_S = 4.0
 
-# Geometry of the dashboard window, so detail windows can open beside it.
-_GEO = {"x": 40, "y": 60, "w": 400, "h": 320}
+# Fixed, narrow dashboard window, tall enough for five worker cards; more scroll. Each
+# concurrent dashboard opens a step further along, so none hides the one before it.
+_WINDOW = (440, 720)
+_WINDOW_AT = (40, 60)
+_WINDOW_STEP = 36
 
 
 # ------------------------------------------------------------------- state mutation
+class Card(int):
+    """A worker's index that also knows the swarm it belongs to.
+
+    Two swarms can be watched at once, so an index alone does not say whose worker 0 an
+    update is for. init() returns one Card per worker, holding that worker's own record,
+    and the swarm runs its workers under them. A runner uses it as the plain int it is,
+    and hands it back to worker_update / _append / _finish from any thread, a CLI's
+    stdout reader included (which no contextvar would reach).
+    """
+
+    worker: dict
+
+    def __new__(cls, index: int, worker: dict) -> "Card":
+        card = super().__new__(cls, index)
+        card.worker = worker
+        return card
+
+
+def _evict_locked(now: float) -> None:
+    """Drop finished, unwatched non-main runs so the map can't grow without bound."""
+    for rid in [
+        r
+        for r, s in _RUNS.items()
+        if r != _MAIN and s["ended"] and now - max(s["last_poll"], s["ended_at"]) > 60
+    ]:
+        _RUNS.pop(rid)
+
+
 def init(
     labels: list[str],
     repos: list[str],
@@ -59,48 +95,99 @@ def init(
     timeout: float = 0.0,
     backends: Optional[list[str]] = None,
     models: Optional[list[str]] = None,
-) -> None:
-    """Seed dashboard state. `labels` are the short, single-line row captions;
-    `prompts` (optional) are the full untruncated prompts shown in each worker's
-    detail window (falls back to the label when omitted). `timeout` is the
-    per-worker timeout_s, used to draw each row's time progress bar. `backends`
-    (optional) is the per-worker backend name shown as a small row badge, and
-    `models` (optional) the per-worker model shown as a chip on the row.
+) -> tuple[str, list[Card]]:
+    """Seed a swarm's dashboard state and return (run id, one Card per worker): run the
+    workers under the Cards, open_window(run id), and end(run id) when they are done.
+
+    `labels` are the short, single-line row captions; `prompts` (optional) are the full
+    untruncated prompts shown in each worker's detail window (falls back to the label
+    when omitted). `timeout` is the per-worker timeout_s, used to draw each row's time
+    progress bar. `backends` (optional) is the per-worker backend name shown as a small
+    row badge, and `models` (optional) the per-worker model shown as a chip on the row.
     """
+    workers = [
+        {
+            "index": i,
+            "label": labels[i],
+            "prompt": prompts[i] if prompts and i < len(prompts) else labels[i],
+            "repo": repos[i] if i < len(repos) else "",
+            "backend": backends[i] if backends and i < len(backends) else "",
+            "model": (models[i] if models and i < len(models) else "") or "",
+            "status": "queued",
+            "elapsed": 0.0,
+            "events": [],
+            "answer": "",
+            "image": "",
+        }
+        for i in range(len(labels))
+    ]
     with _LOCK:
-        _STATE["started"] = start
-        _STATE["timeout"] = timeout
-        _STATE["workers"] = [
-            {
-                "index": i,
-                "label": labels[i],
-                "prompt": prompts[i] if prompts and i < len(prompts) else labels[i],
-                "repo": repos[i] if i < len(repos) else "",
-                "backend": backends[i] if backends and i < len(backends) else "",
-                "model": (models[i] if models and i < len(models) else "") or "",
-                "status": "queued",
-                "elapsed": 0.0,
-                "events": [],
-                "answer": "",
-                "image": "",
-            }
-            for i in range(len(labels))
-        ]
+        _evict_locked(time.time())
+        main = _RUNS.get(_MAIN)
+        if main is not None and not main["ended"]:
+            rid, last_poll = uuid.uuid4().hex, 0.0
+        else:
+            # keep the open window's poll time so open_window can reuse it
+            rid, last_poll = _MAIN, (main["last_poll"] if main else 0.0)
+        _RUNS.pop(rid, None)  # re-insert last: the newest run is the last one
+        _RUNS[rid] = {
+            "id": rid,
+            "started": start,
+            "timeout": timeout,
+            "ended": False,
+            "ended_at": 0.0,
+            "last_poll": last_poll,
+            "window": _WINDOW_AT,
+            "workers": workers,
+        }
+    return rid, [Card(i, w) for i, w in enumerate(workers)]
+
+
+def end(run: str) -> None:
+    """Mark a swarm finished, so the next one can take over its slot and window."""
+    with _LOCK:
+        st = _RUNS.get(run)
+        if st is not None:
+            st["ended"], st["ended_at"] = True, time.time()
+
+
+def _run_locked(run: Optional[str]) -> Optional[dict]:
+    """The state of `run`, or of the newest run when it is None."""
+    if run is None:
+        return next(reversed(_RUNS.values()), None)
+    return _RUNS.get(run)
+
+
+def _worker_locked(index: int) -> Optional[dict]:
+    """The record a runner's index stands for: its Card's own, or for a bare int that
+    worker of the newest run. None if there is no such worker: the viewer is best-effort,
+    and an update it cannot place must not cost a finished worker its answer."""
+    if isinstance(index, Card):
+        return index.worker
+    st = _run_locked(None)
+    workers = st["workers"] if st else []
+    return workers[index] if 0 <= index < len(workers) else None
 
 
 def worker_update(index: int, **fields) -> None:
     with _LOCK:
-        _STATE["workers"][index].update(fields)
+        w = _worker_locked(index)
+        if w is not None:
+            w.update(fields)
 
 
 def worker_append(index: int, events: list[dict]) -> None:
     with _LOCK:
-        _STATE["workers"][index]["events"].extend(events)
+        w = _worker_locked(index)
+        if w is not None:
+            w["events"].extend(events)
 
 
 def worker_finish(index: int, status: str, answer: str, elapsed: float, image: str = "") -> None:
     with _LOCK:
-        w = _STATE["workers"][index]
+        w = _worker_locked(index)
+        if w is None:
+            return
         w["status"] = status
         w["answer"] = answer
         w["elapsed"] = round(elapsed, 1)
@@ -108,14 +195,21 @@ def worker_finish(index: int, status: str, answer: str, elapsed: float, image: s
             w["image"] = image
 
 
-def _snapshot() -> dict:
+def _snapshot(run: Optional[str] = None) -> dict:
     with _LOCK:
-        return json.loads(json.dumps(_STATE))  # cheap deep copy
+        return json.loads(json.dumps(_run_locked(run) or _IDLE))  # cheap deep copy
+
+
+def _mark_poll(run: str) -> None:
+    with _LOCK:
+        st = _RUNS.get(run)
+        if st is not None:
+            st["last_poll"] = time.time()
 
 
 def _allowed_images() -> set:
     with _LOCK:
-        return {w["image"] for w in _STATE["workers"] if w["image"]}
+        return {w["image"] for st in _RUNS.values() for w in st["workers"] if w["image"]}
 
 
 # ------------------------------------------------------------------- HTTP server
@@ -147,28 +241,29 @@ def ensure_server() -> int:
                 self.send_response(403)
                 self.end_headers()
                 return
-            if self.path.startswith("/events"):
-                global _LAST_POLL
-                _LAST_POLL = time.time()
-                self._send(json.dumps(_snapshot()).encode("utf-8"), "application/json")
-            elif self.path.startswith("/open"):
-                from urllib.parse import parse_qs, urlparse
+            from urllib.parse import parse_qs, urlparse
 
-                q = parse_qs(urlparse(self.path).query)
+            q = parse_qs(urlparse(self.path).query)
+            run = q.get("run", [_MAIN])[0]
+            if self.path.startswith("/events"):
+                if "i" not in q:  # a worker's own window is no sign the dashboard is open
+                    _mark_poll(run)
+                self._send(json.dumps(_snapshot(run)).encode("utf-8"), "application/json")
+            elif self.path.startswith("/open"):
                 try:
                     idx = int(q.get("i", ["-1"])[0])
                 except ValueError:
                     idx = -1
-                if 0 <= idx < len(_snapshot()["workers"]):
-                    threading.Thread(target=open_worker_window, args=(idx,), daemon=True).start()
+                if 0 <= idx < len(_snapshot(run)["workers"]):
+                    threading.Thread(
+                        target=open_worker_window, args=(idx, run), daemon=True
+                    ).start()
                 self._send(b'{"ok":true}', "application/json")
             elif self.path.startswith("/worker"):
                 self._send(_WORKER_HTML.encode("utf-8"), "text/html; charset=utf-8")
             elif self.path.startswith("/image"):
-                from urllib.parse import parse_qs, urlparse
-
                 # `p`, not the bare query string: the token shares the query now.
-                path = parse_qs(urlparse(self.path).query).get("p", [""])[0]
+                path = q.get("p", [""])[0]
                 fmt = (
                     _detect_image_format(path)
                     if path in _allowed_images() and os.path.isfile(path)
@@ -317,36 +412,54 @@ def _launch(url: str, w: int, h: int, x: Optional[int] = None, y: Optional[int] 
         pass
 
 
-def _dashboard_is_live() -> bool:
-    """True if a dashboard polled /events within _VIEWER_ALIVE_S — reuse it rather
-    than stacking another window for this run."""
-    return (time.time() - _LAST_POLL) < _VIEWER_ALIVE_S
+def _dashboard_is_live(run: str = _MAIN) -> bool:
+    """True if this run's dashboard polled /events within _VIEWER_ALIVE_S — reuse it
+    rather than stacking another window."""
+    with _LOCK:
+        st = _RUNS.get(run)
+        return st is not None and (time.time() - st["last_poll"]) < _VIEWER_ALIVE_S
 
 
-def open_window(n_workers: int) -> None:
-    """Open the thin vertical dashboard window (one compact row per worker).
+def _place_window(run: str) -> tuple[int, int]:
+    """Where this run's dashboard goes: a step along for each other run still working."""
+    with _LOCK:
+        others = sum(1 for rid, s in _RUNS.items() if rid != run and not s["ended"])
+        at = (_WINDOW_AT[0] + others * _WINDOW_STEP, _WINDOW_AT[1] + others * _WINDOW_STEP)
+        st = _RUNS.get(run)
+        if st is not None:
+            st["window"] = at
+        return at
+
+
+def open_window(run: str = _MAIN) -> None:
+    """Open a run's thin vertical dashboard window (one compact row per worker).
+    Best-effort — never raises: a viewer that cannot open must not cost the swarm.
 
     Reuses an already-open dashboard (detected via recent /events polls) so repeated
     swarm runs don't pile up browser windows; the open page rebuilds itself for the
-    new run. Set AGY_WATCH_ALWAYS_NEW=1 to force a fresh window each time."""
-    # Fixed, narrow window, tall enough for five worker cards; more scroll.
-    w, h, x, y = 440, 720, 40, 60
-    _GEO.update(x=x, y=y, w=w, h=h)
-    port = _port()
-    url = f"http://127.0.0.1:{port}/?k={server._WATCH_TOKEN}"
-    # Log, never print: stdout is the MCP JSON-RPC stream. The token stays out of the log.
-    if _dashboard_is_live() and not _env_truthy("AGY_WATCH_ALWAYS_NEW"):
-        server.log.debug("swarm dashboard already open on port %d; reusing it", port)
-        return
-    server.log.debug("swarm dashboard on http://127.0.0.1:%d", port)
-    _launch(url, w, h, x, y)
+    new run. A swarm that runs beside another has its own id, so it gets its own window.
+    Set AGY_WATCH_ALWAYS_NEW=1 to force a fresh window each time."""
+    try:
+        port = _port()
+        url = f"http://127.0.0.1:{port}/?run={run}&k={server._WATCH_TOKEN}"
+        # Log, never print: stdout is the MCP JSON-RPC stream. The token stays out of the log.
+        if _dashboard_is_live(run) and not _env_truthy("AGY_WATCH_ALWAYS_NEW"):
+            server.log.debug("swarm dashboard already open on port %d; reusing it", port)
+            return
+        server.log.debug("swarm dashboard on http://127.0.0.1:%d", port)
+        _launch(url, *_WINDOW, *_place_window(run))
+    except Exception as e:  # noqa: BLE001
+        server.log.warning("the swarm dashboard could not be opened: %s", type(e).__name__)
 
 
-def open_worker_window(index: int) -> None:
-    """Open a dedicated detail window for one worker, right beside the dashboard."""
-    x = _GEO["x"] + _GEO["w"] + 14
-    y = _GEO["y"] + index * 28  # slight cascade so multiple detail windows don't fully overlap
-    _launch(f"http://127.0.0.1:{_port()}/worker?i={index}&k={server._WATCH_TOKEN}", 680, 820, x, y)
+def open_worker_window(index: int, run: str = _MAIN) -> None:
+    """Open a dedicated detail window for one worker, right beside its dashboard."""
+    with _LOCK:
+        left, top = _RUNS[run]["window"] if run in _RUNS else _WINDOW_AT
+    x = left + _WINDOW[0] + 14
+    y = top + index * 28  # slight cascade so multiple detail windows don't fully overlap
+    url = f"http://127.0.0.1:{_port()}/worker?run={run}&i={index}&k={server._WATCH_TOKEN}"
+    _launch(url, 680, 820, x, y)
 
 
 # ------------------------------------------------------------------- dashboard page
@@ -431,8 +544,9 @@ header{flex:none;padding:12px 12px 11px;background:rgba(10,12,17,.84);border-bot
 <script>"""
     + watch_ui.BASE_JS
     + r"""
+const RUN=encodeURIComponent(Q.get("run")||"main");
 let started=null,sel=-1,nWork=0,timeout=0,statuses={},fails=0;
-function openWorker(i){fetch("/open?i="+i+"&k="+K,{cache:"no-store"}).catch(()=>{});}
+function openWorker(i){fetch("/open?run="+RUN+"&i="+i+"&k="+K,{cache:"no-store"}).catch(()=>{});}
 function now(){return Date.now()/1000;}
 // A working worker's clock runs locally from its start time, so it moves between
 // the (coarse) moments its backend reports progress.
@@ -524,7 +638,7 @@ function header(s){
 }
 async function tick(){
  let s=null;
- try{const r=await fetch("/events?k="+K,{cache:"no-store"});if(r.ok)s=await r.json();}catch(e){}
+ try{const r=await fetch("/events?run="+RUN+"&k="+K,{cache:"no-store"});if(r.ok)s=await r.json();}catch(e){}
  if(!s){
   if(++fails>=3){
    $("clockw").className="clock lost";setHtml($("clockic"),"lost",IC.warn);
@@ -550,7 +664,7 @@ tick();
 _WORKER_HTML = watch_ui.page(
     "Agent Intern",
     r"""
-const IDX=parseInt(Q.get("i")||"0",10);
+const IDX=parseInt(Q.get("i")||"0",10),RUN=encodeURIComponent(Q.get("run")||"main");
 let started=null,seen=0,fin=false,fails=0;
 function rebuild(w,back){
  resetChat();seen=0;fin=false;
@@ -566,7 +680,7 @@ function finish(w,back){
 }
 async function tick(){
  let s=null;
- try{const r=await fetch("/events?k="+K,{cache:"no-store"});if(r.ok)s=await r.json();}catch(e){}
+ try{const r=await fetch("/events?run="+RUN+"&i="+IDX+"&k="+K,{cache:"no-store"});if(r.ok)s=await r.json();}catch(e){}
  if(!s){if(++fails>=3&&!fin)setState("lost");}
  else{
   fails=0;

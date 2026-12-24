@@ -376,9 +376,10 @@ function botCard(text,label,opts){
 }
 function imageCard(src){const im=el("img","shot");im.onload=maybeBottom;im.src=src;row("bot").appendChild(im);}
 
-// ---- the live step timeline. A command stays "running" until the backend's
-// next result settles it (with its duration); codex reports commands only once
-// they have finished, so its commands are settled on arrival.
+// ---- the live step timeline. A command stays "running" until its result settles it
+// (with its duration): the result carrying the same call id, since tools run in parallel
+// and finish in any order. Where a backend gives no ids, the oldest running command.
+// codex reports commands only once they have finished, so its are settled on arrival.
 let traceEl=null,traceBody=null,pending=[],nSteps=0,nCmds=0,settleOnArrival=false;
 function plural(n,w){return n+" "+w+(n===1?"":"s");}
 function newTrace(commandsArriveFinished){
@@ -398,7 +399,7 @@ function stepRow(cls,e){
  if(/^command/.test(cls)){const c=el("span","cmd");c.appendChild(el("b",null,"$"));c.appendChild(document.createTextNode(String(e.text||"")));t.appendChild(c);}
  else t.textContent=String(e.text||"");
  r.appendChild(t);r.appendChild(el("span","mark"));
- r._t=e.t;traceBody.appendChild(r);return r;
+ r._t=e.t;r._id=e.id;traceBody.appendChild(r);return r;
 }
 function settle(r,how,t,detail){
  r.classList.remove("run");
@@ -416,7 +417,8 @@ function addStep(e){
  const txt=String(e.text||"");
  if(e.kind==="result"){
   const ok=OK_RE.test(txt),info=INFO_RE.test(txt);
-  if(!info&&pending.length){settle(pending.shift(),ok?"ok":"fail",e.t,ok||BARE_FAIL.test(txt)?"":txt);return;}
+  const at=info?-1:pending.findIndex(r=>r._id===e.id);
+  if(at>=0){settle(pending.splice(at,1)[0],ok?"ok":"fail",e.t,ok||BARE_FAIL.test(txt)?"":txt);return;}
   if(ok)return;
   stepRow(info?"result":"result bad",e);
  }else{

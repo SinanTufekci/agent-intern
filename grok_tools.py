@@ -180,8 +180,8 @@ def _grok_tool_line(ev: dict) -> str:
     return ""
 
 
-def _grok_event_to_watch_lines(ev: dict) -> list[tuple[str, str]]:
-    """Map one grok streaming-json event to (kind, text) watch lines
+def _grok_event_to_watch_lines(ev: dict) -> list[tuple]:
+    """Map one grok streaming-json event to (kind, text[, call id]) watch lines
     (kind is 'narration' | 'command' | 'result'), mirroring
     _cursor_event_to_watch_lines. Returns [] for events not worth showing.
     """
@@ -193,12 +193,12 @@ def _grok_event_to_watch_lines(ev: dict) -> list[tuple[str, str]]:
         return []
     if etype == "tool_call":
         line = _grok_tool_line(ev)
-        return [("command", line[:200])] if line else []
+        return [server._watch_line("command", line[:200], ev.get("toolCallId"))] if line else []
     if etype == "tool_call_update":
         if ev.get("status") == "completed":
-            return [("result", "done")]
+            return [server._watch_line("result", "done", ev.get("toolCallId"))]
         if ev.get("status") == "failed":
-            return [("result", "failed")]
+            return [server._watch_line("result", "failed", ev.get("toolCallId"))]
         return []
     if etype == "error":
         return [("result", f"error: {ev.get('message') or ''}"[:200])]
@@ -243,8 +243,7 @@ def _run_grok_watched(
     def on_event(ev: dict) -> None:
         watch_lines = _grok_event_to_watch_lines(ev)
         if watch_lines:
-            t = round(time.time() - start, 1)
-            server._watch_append(rid, [{"kind": k, "text": x, "t": t} for k, x in watch_lines])
+            server._watch_append(rid, server._watch_events(watch_lines, start))
 
     try:
         answer = grok_bridge.run_grok_streaming(

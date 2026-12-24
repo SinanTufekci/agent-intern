@@ -24,7 +24,7 @@ must have logged in interactively at least once via the Antigravity IDE or
 platform filesystem reads under `~/.gemini/antigravity-cli/`.
 
 Model: defaults to agy's settings.json "model" field, and to agy's own default
-where that is unset (Gemini 4 Argon (Medium) on agy 1.4.12 and 1.5.1, checked in a clean HOME).
+where that is unset (gemini-4-neon-high on agy 1.5.20 and 1.6.4, checked in a clean HOME).
 agy 1.0.5 added a --model flag (and a `models` subcommand); through
 ~1.0.14 switching to a DIFFERENT model in -p HUNG the call (verified on 1.0.5:
 the active label returned in seconds, any other hung >60s), so the bridge kept
@@ -44,23 +44,28 @@ unchecked. `agy models` itself must be
 run with stdin closed (it blocks on an interactive terminal otherwise), same as
 -p is spawned with DEVNULL stdin.
 
-Model SLUGS (agy 1.1.5, list re-checked live on 1.5.1) — the label format CHANGED
+Model SLUGS (agy 1.1.5, list re-checked live on 1.6.4) — the label format CHANGED
 and every old example is now invalid. 1.1.5 introduced "stable, user-facing model
 slugs" that the /model picker shows and --model accepts, and `agy models` emits
 those slugs (bare through 1.1.10; as `<slug>\t<human label>` from 1.1.11 on — see
-_parse_models_output). The live list (re-read on 1.5.1) is:
-gemini-4-argon-{low,medium,high}, gemini-3.8-flash-{low,medium,high},
-claude-opus-5-5-{low,medium,high}, claude-sonnet-5-5-{low,medium,high},
-gpt-oss-120b-medium. 1.1.6 ADDED the gemini-3.6-flash family and moved the
-settings.json default to it, the gemini-3.7-flash family arrived by 1.1.16 and
-took the default in turn, and 1.1.25 added gemini-3.8-flash and moved the default
-onto THAT (verified live through this bridge: a call passing no `model` at all
-answered "Gemini 3.8 Flash"). Somewhere between 1.2.11 and 1.3.5 the catalog
-shrank: gemini-3.7-flash, gemini-3.6-flash, gemini-3.1-pro, claude-sonnet-4-6 and
-claude-opus-4-6-thinking went, the two Claude 5.5 families came in, each with
-three effort variants, and no changelog entry says so. The default stayed on
-Gemini 3.8 Flash (High). By 1.4.12 the gemini-4-argon family had arrived, and
-with no model in settings.json agy now picks Gemini 4 Argon (Medium).
+_parse_models_output). The live list (re-read on 1.6.4, AI Pro login) is:
+gemini-4-neon-{low,medium,high,xhigh}, gemini-4-carbon-{low,medium,high},
+gemini-helium-{low,medium,high,xhigh},
+gemini-4-hydrogen-{low,medium,high,xhigh}, gemini-pro-orchestrator,
+gemini-pro-orchestrator-neon, claude-opus-5-5-{low,medium,high},
+claude-sonnet-5-5-{low,medium,high}. 1.1.6 ADDED the gemini-3.6-flash family and
+moved the settings.json default to it, the gemini-3.7-flash family arrived by
+1.1.16 and took the default in turn, and 1.1.25 added gemini-3.8-flash and moved
+the default onto THAT (verified live through this bridge: a call passing no
+`model` at all answered "Gemini 3.8 Flash"). Somewhere between 1.2.11 and 1.3.5
+the catalog shrank: gemini-3.7-flash, gemini-3.6-flash, gemini-3.1-pro,
+claude-sonnet-4-6 and claude-opus-4-6-thinking went, the two Claude 5.5 families
+came in, each with three effort variants, and no changelog entry says so. The
+default stayed on Gemini 3.8 Flash (High). By 1.4.12 the gemini-4-argon family
+had arrived, and with no model in settings.json agy picked Gemini 4 Argon
+(Medium); by 1.5.20 the Neon and Carbon families were in and the default was
+gemini-4-neon-high, and by 1.6.4 Argon, 3.8 Flash and gpt-oss-120b had left
+again.
 
 Two things about the 3.8 arrival are worth keeping. Its changelog entry scopes it
 to "when connecting with a `GEMINI_API_KEY`", but it is in the catalog on the
@@ -744,6 +749,20 @@ _AGY_LOCK = threading.Lock()
 # Newer agy releases may change paths/schemas (the SQLite migration is the known
 # risk), so we warn at startup if the installed agy is newer than this.
 #
+# 1.6.4 re-verification (live, Windows, 2026-12-24): sixteen releases from 1.5.20 and a
+# minor bump, no break. On agy's own default (gemini-4-neon-high, also what `/model`
+# picks in a clean HOME): a watched ask whose stream-json tool steps still carry
+# step_index and ACTIVE/DONE, a continue in the same conversation, a turn cut by a 5 s
+# --print-timeout (the "nothing came back" error), an image, and a two-worker watched
+# swarm in isolated HOMEs. plan=True on the base name `gemini-4-neon` answered, wrote
+# its plan to the brain dir and left the worktree alone. An unknown --conversation id
+# still exits 1 before a model call, and `/usage` still parses. The DRIFT is the catalog
+# again, in no changelog entry: gemini-helium (low..xhigh) is in; gemini-4-argon,
+# gemini-3.8-flash, gemini-pro-orchestrator-argon and gpt-oss-120b are out; the human
+# labels lost their "4" ("Gemini Neon (High)"). Helium and the orchestrators were NOT
+# called. 1.6.1's read_file dropped its line-number prefixes, which only the model
+# sees. Not re-checked: `schema`, an image swarm, a host load in either host.
+#
 # 1.5.20 re-verification (live, Windows, 2026-11-30, issue #14): twelve releases from
 # 1.5.8, one behaviour change and the catalog again. Through _run_agy on agy's own
 # default (Gemini 4 Neon (High) here): ask, continue in the same conversation, a
@@ -864,7 +883,7 @@ _AGY_LOCK = threading.Lock()
 # transcript and status went green -- so an empty newest-conversation is a stale
 # artifact, not a regression. (Issue #8: the row now skips such conversations, and
 # ones still running or whose turn failed; see _transcript_status_row.)
-VERIFIED_AGY_VERSION = (1, 5, 20)
+VERIFIED_AGY_VERSION = (1, 6, 4)
 
 # First agy version whose print mode understands `--output-format json` (1.1.8).
 # Below this the flag is unknown to agy's parser, so the bridge must not pass it
@@ -3564,10 +3583,12 @@ from watch_server import (  # noqa: E402, F401  (re-exported: see the comment ab
     _watch_append,
     _watch_authorized,
     _watch_begin,
+    _watch_events,
     _watch_evict_locked,
     _watch_finish,
     _watch_html,
     _watch_image_allowed,
+    _watch_line,
     _watch_mark_poll,
     _watch_set_image,
     _watch_snapshot,

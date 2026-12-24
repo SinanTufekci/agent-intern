@@ -60,9 +60,9 @@ async def antigravity_ask(
         workspace: Working directory for the conversation. Defaults to cwd.
                    Choose an existing project dir for context-aware responses.
         model: Optional model slug (agy's --model), e.g. "gemini-4-neon-high" or
-               "gemini-3.8-flash-low", or one without its effort suffix
-               ("gemini-4-neon"). Omit for agy's settings.json default (Gemini 4
-               Neon (High) on a fresh install as of agy 1.5.20). Checked against
+               "gemini-4-hydrogen-low", or one without its effort suffix
+               ("gemini-4-neon"). Omit for agy's settings.json default
+               (gemini-4-neon-high on a fresh install as of agy 1.6.4). Checked against
                `agy models`: an unknown slug is rejected up front, since agy renames
                and drops models between releases. Quota is per model family; a quota
                failure names a family that still has some. A higher effort (xhigh)

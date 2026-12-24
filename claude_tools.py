@@ -171,9 +171,20 @@ def _claude_tool_line(block: dict) -> str:
     return name
 
 
-def _claude_event_to_watch_lines(ev: dict) -> list[tuple[str, str]]:
-    """Map one claude stream-json event to (kind, text) watch lines
-    (kind is 'narration' | 'command' | 'result'). [] for events not worth showing."""
+def _claude_tool_outcome(block: dict) -> str:
+    """ "done" for a tool_result block, or what went wrong if the tool failed."""
+    if not block.get("is_error"):
+        return "done"
+    content = block.get("content")
+    if isinstance(content, list):
+        content = " ".join(str(b.get("text") or "") for b in content if isinstance(b, dict))
+    return (str(content or "").strip() or "tool failed")[:200]
+
+
+def _claude_event_to_watch_lines(ev: dict) -> list[tuple]:
+    """Map one claude stream-json event to watch lines, (kind, text) or (kind, text,
+    tool call id); kind is 'narration' | 'command' | 'result'. [] for events not worth
+    showing."""
     etype = ev.get("type")
     if etype == "assistant":
         lines: list[tuple[str, str]] = []
@@ -185,8 +196,15 @@ def _claude_event_to_watch_lines(ev: dict) -> list[tuple[str, str]]:
             elif block.get("type") == "tool_use":
                 line = _claude_tool_line(block)
                 if line:
-                    lines.append(("command", line[:200]))
+                    lines.append(server._watch_line("command", line[:200], block.get("id")))
         return lines
+    if etype == "user":  # what the tools answered, as tool_result blocks
+        content = (ev.get("message") or {}).get("content")
+        return [
+            server._watch_line("result", _claude_tool_outcome(block), block.get("tool_use_id"))
+            for block in (content if isinstance(content, list) else [])
+            if isinstance(block, dict) and block.get("type") == "tool_result"
+        ]
     if etype == "result":
         return [("result", "error" if ev.get("is_error") else "done")]
     return []
@@ -226,8 +244,7 @@ def _run_claude_watched(
     def on_event(ev: dict) -> None:
         watch_lines = _claude_event_to_watch_lines(ev)
         if watch_lines:
-            t = round(time.time() - start, 1)
-            server._watch_append(rid, [{"kind": k, "text": x, "t": t} for k, x in watch_lines])
+            server._watch_append(rid, server._watch_events(watch_lines, start))
 
     try:
         answer = claude_bridge.run_claude_streaming(

@@ -312,9 +312,12 @@ def test_watch_mapper_shows_tool_tasks_and_hides_bookkeeping():
         == []
     )
     assert to_lines(lc({"kind": "proposed", "task_id": "t", "task_kind": "tool.read_file"})) == [
-        ("command", "tool.read_file")
+        ("command", "tool.read_file", "t")
     ]
-    assert to_lines(lc({"kind": "completed", "task_id": "t"})) == [("result", "done")]
+    assert to_lines(lc({"kind": "completed", "task_id": "t"})) == [("result", "done", "t")]
+    assert to_lines(lc({"kind": "failed", "task_id": "t", "reason": "gone"})) == [
+        ("result", "failed: gone", "t")
+    ]
     assert to_lines(
         json.loads(_ev({"kind": "run_model_configured", "model_id": "muse-spark-1.3"}))
     ) == [("narration", "model: muse-spark-1.3")]

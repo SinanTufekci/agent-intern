@@ -6,6 +6,31 @@ Version-by-version compatibility notes: what changed upstream, what the bridge d
 
 ## Status & caveats
 
+- ✅ **Re-verified on agy 1.6.4 (sixteen releases from 1.5.20). No break; the catalog moved again.**
+  Windows, 2026-12-24, through the bridge's own runners on agy's default model
+  (`gemini-4-neon-high`, also what `/model` picks in a clean home directory): a watched ask, a
+  continue in the same conversation, a turn cut by a 5 s timeout (the *"nothing came back… The work
+  is not lost"* error), an image, and a two-worker watched swarm. `plan=True` on the base name
+  `gemini-4-neon` answered and left the workspace unchanged although the prompt asked for a new file.
+  An unknown `--conversation` id still exits 1 before any model call. **Catalog**, in no changelog
+  entry: a `gemini-helium` family (`low|medium|high|xhigh`) arrived; `gemini-4-argon`,
+  `gemini-3.8-flash`, `gemini-pro-orchestrator-argon` and `gpt-oss-120b` are gone from an AI Pro
+  login, so a call that names one is refused before it starts; and the labels lost their "4"
+  ("Gemini Neon (High)"). Helium and the orchestrators were not called. **Not re-checked:** `schema`,
+  an image swarm, and a load of this server in Claude Code or agy. `VERIFIED_AGY_VERSION` becomes
+  `(1, 6, 4)`.
+- 🐛 **Two watched swarms at once: the first could lose every answer — fixed.** The dashboard kept one
+  state for the whole server, so a second `watch=true` swarm (`agent_swarm`, `preset_swarm` or
+  `antigravity_image_swarm`) replaced the first one's workers. If it had fewer of them, the first
+  swarm's next update raised `IndexError` and the call failed with all its answers; otherwise they
+  showed up under the second swarm's prompts. Each swarm now has its own state and window, and an
+  update the viewer cannot place is dropped. **Checked** with the real watched worker around a fake
+  CLI and both dashboards open in Chrome; two real swarms at once were not run. In the same pass, a
+  command's ✓ or ✗ now comes from its own result (parallel commands could swap them; the call ids
+  were seen live on agy 1.6.4, in Copilot's and Claude Code's own session logs and in the code of
+  cursor-agent 2026.11.05; Grok's is the Agent Client Protocol's `toolCallId`, not seen from grok
+  itself, and a backend that sends none is matched in order as before), and Enter on a focused button no longer closes the
+  watch window.
 - 🧪 **Grok Build: first live authenticated verification on grok 1.0.116 / Windows — two bugs fixed
   and read-only hardened** ([#15](https://github.com/SinanTufekci/agent-intern/issues/15), reported
   by `@nickprignano`). Exercised directly through `grok_bridge` on Windows 11 with `grok.com` OAuth

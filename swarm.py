@@ -50,6 +50,7 @@ functions) so this module can be imported by server.py without a circular import
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import json
 import os
@@ -61,7 +62,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -365,8 +366,7 @@ class _Feed:
         entries = _iso_transcript_entries(self._home, self._conv)
         new = []
         for entry in entries[self._cursor :]:
-            for kind, text in server._entry_to_watch_lines(entry):
-                new.append({"kind": kind, "text": text, "t": round(time.time() - self._start, 1)})
+            new += server._watch_events(server._entry_to_watch_lines(entry), self._start)
         self._cursor = max(self._cursor, len(entries))
         if new:
             swarm_watch.worker_append(self._index, new)
@@ -407,6 +407,33 @@ def _submit_in_context(ex: ThreadPoolExecutor, fn: Callable, *args: Any):
     find the agent processes it started) is one. Each submit takes its own copy: a
     Context cannot be entered by two threads at once."""
     return ex.submit(contextvars.copy_context().run, fn, *args)
+
+
+@contextlib.contextmanager
+def _dashboard(
+    watch: bool,
+    labels: list[str],
+    repos: list[str],
+    prompts: list[str],
+    timeout_s: float,
+    backends: Optional[list[str]] = None,
+    models: Optional[list[str]] = None,
+) -> Iterator[Sequence[int]]:
+    """The worker indices to run the swarm under. Watched, they are swarm_watch Cards,
+    each tied to this swarm's own dashboard, which stays "running" until the block ends."""
+    if not watch:
+        yield range(len(prompts))
+        return
+    import swarm_watch
+
+    run, cards = swarm_watch.init(
+        labels, repos, time.time(), prompts, timeout_s, backends=backends, models=models
+    )
+    try:
+        swarm_watch.open_window(run)
+        yield cards
+    finally:
+        swarm_watch.end(run)
 
 
 def _normalize_workspaces(n: int, workspaces: Union[None, str, list]) -> list[str]:
@@ -978,29 +1005,25 @@ def swarm_image(
     for p in output_paths:
         targets.append(server._free_path(os.path.abspath(p), frozenset(targets)))
     runner = _run_image_worker_watched if watch else _run_image_worker
-    if watch:
-        import swarm_watch
-
-        swarm_watch.init(
-            _labels(prompts),
-            _repos(ws),
-            time.time(),
-            prompts,
-            timeout_s,
-            models=_watch_models([{"backend": "antigravity"}] * len(prompts)),
-        )
-        swarm_watch.open_window(len(prompts))
     results: list[Optional[WorkerResult]] = [None] * len(prompts)
-    _notify(on_progress, 0, len(prompts))
-    with ThreadPoolExecutor(max_workers=max(1, max_concurrency)) as ex:
-        futs = [
-            _submit_in_context(ex, runner, i, prompts[i], targets[i], ws[i], timeout_s)
-            for i in range(len(prompts))
-        ]
-        for done, fut in enumerate(as_completed(futs), start=1):
-            r = fut.result()
-            results[r.index] = r
-            _notify(on_progress, done, len(prompts))
+    with _dashboard(
+        watch,
+        _labels(prompts),
+        _repos(ws),
+        prompts,
+        timeout_s,
+        models=_watch_models([{"backend": "antigravity"}] * len(prompts)) if watch else None,
+    ) as cards:
+        _notify(on_progress, 0, len(prompts))
+        with ThreadPoolExecutor(max_workers=max(1, max_concurrency)) as ex:
+            futs = [
+                _submit_in_context(ex, runner, i, prompts[i], targets[i], ws[i], timeout_s)
+                for i in cards
+            ]
+            for done, fut in enumerate(as_completed(futs), start=1):
+                r = fut.result()
+                results[r.index] = r
+                _notify(on_progress, done, len(prompts))
     return [r for r in results if r is not None]
 
 
@@ -1164,7 +1187,7 @@ def _normalize_tasks(tasks) -> list[dict]:
             # Refuse rather than ignore: a worker that quietly ran at another level
             # would answer a question the caller did not ask.
             hint = (
-                " (agy takes the level in the model name instead, e.g. gemini-4-argon-low;"
+                " (agy takes the level in the model name instead, e.g. gemini-4-neon-low;"
                 " its --effort conflicts with a model that already names one)"
                 if backend == "antigravity"
                 else ""
@@ -1229,8 +1252,7 @@ def _run_codex_worker_watched(
     def on_event(ev: dict) -> None:
         lines = server._codex_event_to_watch_lines(ev)
         if lines:
-            t = round(time.time() - start, 1)
-            swarm_watch.worker_append(index, [{"kind": k, "text": x, "t": t} for k, x in lines])
+            swarm_watch.worker_append(index, server._watch_events(lines, start))
 
     try:
         ans = codex_bridge.run_codex_streaming(
@@ -1297,8 +1319,7 @@ def _run_copilot_worker_watched(
     def on_event(ev: dict) -> None:
         lines = server._copilot_event_to_watch_lines(ev)
         if lines:
-            t = round(time.time() - start, 1)
-            swarm_watch.worker_append(index, [{"kind": k, "text": x, "t": t} for k, x in lines])
+            swarm_watch.worker_append(index, server._watch_events(lines, start))
 
     try:
         ans = copilot_bridge.run_copilot_streaming(
@@ -1363,8 +1384,7 @@ def _run_cursor_worker_watched(index, prompt, workspace, sandbox, model, timeout
     def on_event(ev: dict) -> None:
         lines = server._cursor_event_to_watch_lines(ev)
         if lines:
-            t = round(time.time() - start, 1)
-            swarm_watch.worker_append(index, [{"kind": k, "text": x, "t": t} for k, x in lines])
+            swarm_watch.worker_append(index, server._watch_events(lines, start))
 
     try:
         ans = cursor_bridge.run_cursor_streaming(
@@ -1433,8 +1453,7 @@ def _run_claude_worker_watched(
     def on_event(ev: dict) -> None:
         lines = server._claude_event_to_watch_lines(ev)
         if lines:
-            t = round(time.time() - start, 1)
-            swarm_watch.worker_append(index, [{"kind": k, "text": x, "t": t} for k, x in lines])
+            swarm_watch.worker_append(index, server._watch_events(lines, start))
 
     try:
         ans = claude_bridge.run_claude_streaming(
@@ -1503,8 +1522,7 @@ def _run_grok_worker_watched(index, prompt, workspace, sandbox, model, timeout_s
     def on_event(ev: dict) -> None:
         lines = server._grok_event_to_watch_lines(ev)
         if lines:
-            t = round(time.time() - start, 1)
-            swarm_watch.worker_append(index, [{"kind": k, "text": x, "t": t} for k, x in lines])
+            swarm_watch.worker_append(index, server._watch_events(lines, start))
 
     try:
         ans = grok_bridge.run_grok_streaming(
@@ -1592,8 +1610,7 @@ def _run_opencode_worker_watched(
     def on_event(ev: dict) -> None:
         lines = server._opencode_event_to_watch_lines(ev)
         if lines:
-            t = round(time.time() - start, 1)
-            swarm_watch.worker_append(index, [{"kind": k, "text": x, "t": t} for k, x in lines])
+            swarm_watch.worker_append(index, server._watch_events(lines, start))
 
     try:
         ans = opencode_bridge.run_opencode_streaming(
@@ -1651,6 +1668,7 @@ def _run_muse_worker(index, prompt, workspace, sandbox, model, timeout_s) -> Wor
 
 def _run_muse_worker_watched(index, prompt, workspace, sandbox, model, timeout_s) -> WorkerResult:
     import muse_bridge
+    import server
     import swarm_watch
 
     start = time.time()
@@ -1660,8 +1678,7 @@ def _run_muse_worker_watched(index, prompt, workspace, sandbox, model, timeout_s
     def on_event(ev: dict) -> None:
         lines = to_lines(ev)
         if lines:
-            t = round(time.time() - start, 1)
-            swarm_watch.worker_append(index, [{"kind": k, "text": x, "t": t} for k, x in lines])
+            swarm_watch.worker_append(index, server._watch_events(lines, start))
 
     try:
         ans = muse_bridge.run_muse_streaming(
@@ -1713,19 +1730,6 @@ def swarm_agents(
     prompts = [t["prompt"] for t in norm]
     workspaces = [t["workspace"] for t in norm]
     backends = [t["backend"] for t in norm]
-    if watch:
-        import swarm_watch
-
-        swarm_watch.init(
-            labels if labels and len(labels) == n else _labels(prompts),
-            _repos(workspaces),
-            time.time(),
-            prompts,
-            timeout_s,
-            backends=backends,
-            models=_watch_models(norm),
-        )
-        swarm_watch.open_window(n)
 
     import server
 
@@ -1775,14 +1779,23 @@ def swarm_agents(
         return fn(i, t["prompt"], t["workspace"], t["model"], timeout_s, t["plan"])
 
     results: list[Optional[WorkerResult]] = [None] * n
-    _notify(on_progress, 0, n)
-    with ThreadPoolExecutor(max_workers=max(1, max_concurrency)) as ex:
-        futs = [_submit_in_context(ex, runner, i) for i in range(n)]
-        for done, fut in enumerate(as_completed(futs), start=1):
-            r = fut.result()
-            r.backend = backends[r.index]  # authoritative, even if a runner left it blank
-            results[r.index] = r
-            _notify(on_progress, done, n)
+    with _dashboard(
+        watch,
+        labels if labels and len(labels) == n else _labels(prompts),
+        _repos(workspaces),
+        prompts,
+        timeout_s,
+        backends=backends,
+        models=_watch_models(norm) if watch else None,
+    ) as cards:
+        _notify(on_progress, 0, n)
+        with ThreadPoolExecutor(max_workers=max(1, max_concurrency)) as ex:
+            futs = [_submit_in_context(ex, runner, i) for i in cards]
+            for done, fut in enumerate(as_completed(futs), start=1):
+                r = fut.result()
+                r.backend = backends[r.index]  # authoritative, even if a runner left it blank
+                results[r.index] = r
+                _notify(on_progress, done, n)
     return [r for r in results if r is not None]
 
 

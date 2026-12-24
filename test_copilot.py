@@ -395,6 +395,17 @@ def test_watch_lines_tool_execution_complete():
     assert server._copilot_event_to_watch_lines(bad) == [("result", "tool failed")]
 
 
+def test_watch_lines_carry_the_tool_call_id():
+    # Copilot runs tools in parallel; the id is what ties a result to its command.
+    start = {
+        "type": "tool.execution_start",
+        "data": {"toolCallId": "call_7", "toolName": "view", "arguments": {"path": "a.txt"}},
+    }
+    end = {"type": "tool.execution_complete", "data": {"toolCallId": "call_7", "success": False}}
+    assert server._copilot_event_to_watch_lines(start) == [("command", "view a.txt", "call_7")]
+    assert server._copilot_event_to_watch_lines(end) == [("result", "tool failed", "call_7")]
+
+
 def test_watch_lines_ignores_noise():
     assert server._copilot_event_to_watch_lines({"type": "session.mcp_servers_loaded"}) == []
     assert server._copilot_event_to_watch_lines({"type": "result", "sessionId": "x"}) == []
