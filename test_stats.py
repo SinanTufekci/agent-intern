@@ -10,8 +10,10 @@ import concurrent.futures
 import http.client
 import json
 import os
+import re
 import sys
 import time
+from datetime import datetime
 
 import pytest
 
@@ -581,6 +583,31 @@ def test_stats_page_has_no_outside_loads_and_writes_data_as_text():
     assert 'fetch("/stats.json' in html
 
 
+def test_the_page_shows_every_failure_category_by_name():
+    names = set(re.findall(r"^ (\w+):\[", stats_page.PAGE, re.M))
+    assert set(stats.CATEGORIES) - {"ok", "refused"} <= names
+
+
+def test_the_stretch_before_is_compared_only_when_it_was_recorded():
+    now = datetime(2026, 12, 24, 12).timestamp()
+    start = stats.range_start(7, now)  # 18 December, midnight
+    day = 86400
+    inside, before = _rec(int(now - 60), "codex", True), _rec(int(start - day), "codex", False)
+    edge = _rec(int(start), "codex", True)  # the first moment of the range is the range's own
+    old = _rec(int(start - 30 * day), "codex", True)
+    assert stats.previous([before, inside], 7, now) is None  # the file starts half-way through
+    was = stats.previous([old, before, edge, inside], 7, now)
+    assert (was["calls"], was["errors"]) == (1, 1)
+    assert stats.previous([old, inside], 7, now)["calls"] == 0  # recorded, and quiet
+
+
+def test_the_totals_have_a_typical_and_a_slow_time():
+    records = [{**_rec(1000 + i, "codex", True), "ms": ms} for i, ms in enumerate([1000] * 8)]
+    records += [{**_rec(2000 + i, "agy", True), "ms": 60000} for i in range(2)]
+    totals = stats.summarize(records)["totals"]
+    assert (totals["p50_s"], totals["p90_s"]) == (1.0, 60.0)
+
+
 def _get(port, path, host=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
@@ -606,6 +633,7 @@ def test_stats_routes_need_the_token_and_carry_the_security_headers(monkeypatch)
     status, headers, body = _get(port, f"/stats.json?days=7&k={k}")
     data = json.loads(body)
     assert status == 200 and data["days"] == 7
+    assert data["previous"] is None  # this file is a minute old
     assert data["summary"]["backends"]["codex"]["calls"] == 1
     assert headers["content-type"].startswith("application/json")
     for path in ("/stats?k=wrong", "/stats.json?days=7", f"/stats.json?k={k}x"):

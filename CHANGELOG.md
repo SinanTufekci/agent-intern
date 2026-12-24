@@ -10,6 +10,15 @@ human-facing summary.
 
 ## [Unreleased]
 
+### Changed
+
+- **The usage statistics page has a new design.** The number of calls and the chart lead; under them are the success
+  rate, the typical time (the median, with the time nine in ten calls stay within) and the tokens. Each number is
+  compared with the stretch before it, once your file reaches back that far. The backends are bars you can compare at a
+  glance, with their typical and slow times drawn on one scale, and a new card says what went wrong, how often, on
+  which backends and what to do about it. The chart can be read with the arrow keys or as a table, and dates no longer
+  mix your system's language into an English page. Nothing new is recorded.
+
 ## [0.43.0] - 2026-12-24
 
 ### Added

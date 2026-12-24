@@ -6,6 +6,11 @@ Version-by-version compatibility notes: what changed upstream, what the bridge d
 
 ## Status & caveats
 
+- 📊 **A new design for the usage statistics page.** Windows, Chrome, 2026-12-24. **Checked live** with a real
+  statistics file and agy 1.6.4's real quota. Checked with made-up records in headless Chrome: all four ranges, both
+  themes, widths from 360 to 1100 px, the hub's pane, the chart by mouse, by keyboard and as a table, an empty file, a
+  single failed call, and an unknown failure category that contains markup. The chart's two colours passed a
+  colour-blindness and contrast check in both themes. **Not checked:** other browsers, macOS and Linux.
 - 🗂️ **The hub: one window for every watched run.** Windows, Chrome, 2026-12-24. **Checked live** with
   `AGENT_INTERN_WATCH_HUB=1` on opencode 2.2.5's free models: an `opencode_ask` and an `agent_swarm` started together
   opened one window, both were listed with their status, and the swarm's dashboard worked inside it. Checked with

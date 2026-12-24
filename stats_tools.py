@@ -165,10 +165,13 @@ def stats_payload(days: Any = 7, with_quota: bool = True) -> dict:
     quota (switching ranges must not wait on agy) and reads it once from /stats/quota.json."""
     n = clamp_days(days)
     now = time.time()
-    records = stats.read_records(n, since=stats.range_start(n, now))
+    everything = stats.read_records(since=0.0)
+    start = stats.range_start(n, now)
+    records = [r for r in everything if r["ts"] >= start]
     return {
         "days": n,
         "summary": stats.summarize(records, days=n, now=now),
+        "previous": stats.previous(everything, n, now),
         "quota": _agy_quota_text() if with_quota else None,
         "recording": recording_note(),
     }

@@ -128,9 +128,9 @@ raw errors, kept 90 days. Turn recording off with `AGENT_INTERN_NO_STATS=1`. Tok
 backends that report them (Antigravity today).
 
 <div align="center">
-<img src="https://raw.githubusercontent.com/SinanTufekci/agent-intern/main/assets/stats.png" width="85%" alt="agent-intern stats page, 30-day view of sample data: a 24h, 7d, 30d and 90d range switch; totals for delegated calls, success rate, average time and tokens; a bar chart of OK and failed calls per day; and one row per backend with its logo, calls, a success meter, average time, tokens and its last failure">
+<img src="https://raw.githubusercontent.com/SinanTufekci/agent-intern/main/assets/stats.png" width="85%" alt="agent-intern usage page, 30-day view of sample data: a 24h, 7d, 30d and 90d range switch; the number of delegated calls, compared with the 30 days before, beside a chart of OK and failed calls per day; the success rate, typical time and tokens; one row per backend with its logo, calls, success rate, typical and slow times, tokens and last failure; then what went wrong and what to do about it, the Antigravity quota left, and recent swarms">
 <br>
-<sub><code>agent_stats(watch=true)</code>, the 30-day view (sample data). Recent swarms and the Antigravity quota meters sit below the table.</sub>
+<sub><code>agent_stats(watch=true)</code>, the 30-day view (sample data).</sub>
 </div>
 
 Without the plugin, run `uvx agent-intern doctor` in a terminal: it checks every backend you have

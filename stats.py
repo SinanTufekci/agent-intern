@@ -569,6 +569,8 @@ def summarize(records: list[dict], days: Optional[int] = None, now: Optional[flo
         real = b["err"] - b.get("refused", 0)  # refused calls are the caller's, not the backend's
         b["error_rate"] = round(100 * real / b["calls"]) if b["calls"] else 0
     n = totals["calls"]
+    every = [ms for some in durations.values() for ms in some]
+    totals["p50_s"], totals["p90_s"] = _percentile_s(every, 0.5), _percentile_s(every, 0.9)
     totals["avg_s"] = round(totals.pop("ms") / 1000 / n, 1) if n else 0.0
     totals["error_rate"] = round(100 * totals["errors"] / n) if n else 0
     totals["tokens"] = tokens
@@ -584,6 +586,17 @@ def summarize(records: list[dict], days: Optional[int] = None, now: Optional[flo
     if days is not None:
         out["series"] = _series(records, days, now if now is not None else time.time())
     return out
+
+
+def previous(records: list[dict], days: int, now: float) -> Optional[dict]:
+    """The totals of the stretch just before a `days` range, as long as the range is so far,
+    for the page's "vs the days before". `records` is everything on file. None when the file
+    does not reach back to its start: against a half-recorded stretch any use looks like growth."""
+    start = range_start(days, now)
+    before = start - (now - start)
+    if not any(r["ts"] <= before for r in records):
+        return None
+    return summarize([r for r in records if before <= r["ts"] < start])["totals"]
 
 
 def _when(ts: float) -> str:
